@@ -163,7 +163,7 @@ has not written yet. It is re-read every 30 s and evaluated anyway after 10 minu
 value missing — late and never cannot be told apart from one
 observation, so the wait is bounded (`notes/architecture/freshness-horizons.md`). A firing is
 raised into the Notification Center tagged **`alert`**, and recorded on the alert (count, last
-firing, `once` → fired). Where the server advertises `notification_raise`, the monitor's sink is
+firing, `once` → fired). On a live wall the monitor's sink is
 `durableSink` (`client/notifications/durable.ts`): the row is also posted to the server with the
 key `alert:<id>:<bar close>`, so it is stored, shown on every tab and sent to the account's
 Delivery channels (Pushover, Telegram). A bar replay's Next alert raises nothing through it.

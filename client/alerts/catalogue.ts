@@ -165,7 +165,7 @@ export function loadServerCatalogue(): Promise<ServerCatalogue> {
   if (!server) {
     server = Promise.all([
       loadRegistry().catch(() => []),
-      hasFeature('plugins.signals') ? loadSignalCatalogue().catch(() => []) : Promise.resolve([])
+      loadSignalCatalogue().catch(() => [])
     ]).then(([registry, signals]) => ({ stored: storedIndicators(registry), signals: signalFamilies(signals) }))
   }
   return server

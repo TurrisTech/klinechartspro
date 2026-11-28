@@ -26,8 +26,7 @@ const SERVER_MAX_INVALIDATIONS = 10
 export type LevelsColorMode = 'server' | 'direction' | 'interval'
 
 export interface LevelsConfig {
-  /** Per-interval visibility. Only enforced server-side (fewer bars over the wire) when the
-   * server advertises 'levels.intervals'; otherwise it's a client-side paint filter. */
+  /** Per-interval visibility, sent as the request's `intervals` (fewer levels over the wire). */
   intervals: Record<string, boolean>
   /** -> include_invalidated. Off by default: a spent level is still meaningful context, but
    * showing it is an opt-in, not the default view. */

@@ -5,8 +5,7 @@ Where this account's **live** notifications go beyond the dashboard: **Pushover*
 `docs/notification-channels.md`), and so is the list of channels and the fields each needs. This
 module only edits each account's settings, through `/notifications/channels`.
 
-Opened from the bell's dropdown (**Delivery…**), which `client/index.ts` adds when the server
-advertises `notification_channels`. The bell knows only a label and a click (`BellAction`).
+Opened from the bell's dropdown (**Delivery…**), which `client/index.ts` adds. The bell knows only a label and a click (`BellAction`).
 
 ## What goes out
 

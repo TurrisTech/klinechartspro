@@ -338,12 +338,11 @@ export function createRegistryPlugin(): IndicatorPlugin {
     },
     /** The settings dialog asks this before it will commit params, so a combination the
      * server cannot serve is refused with its own explanation instead of being drawn and
-     * then failing on the first fetch. Only a `computed` entry has params to check; behaves
-     * as if nobody were checking against a server without `indicators.resolve`. */
+     * then failing on the first fetch. Only a `computed` entry has params to check. */
     async validateParams(request: ValidateRequest) {
       const entry = byTemplate.get(request.indicatorName)
       const f = facilities
-      if (!entry || !f || entry.wire.plugin !== 'indicators' || !f.hasFeature('indicators.resolve')) {
+      if (!entry || !f || entry.wire.plugin !== 'indicators') {
         return { ok: true }
       }
       const vendorSymbol = instrumentKey(f.symbolVendor(request.symbol), request.symbol.ticker)

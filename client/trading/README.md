@@ -361,8 +361,9 @@ handles keys on the same container.
 
 ## Gating
 
-The whole feature is gated on the server's `sim` capability: `mountPaperTrading` returns
-`null` when it is absent, so an older server simply has no Paper button.
+A live wall always mounts it (`mountPaperTrading`); a replay wall mounts the replay dock instead.
+It was gated on the server's `sim` capability until 2026-11-28; every server has it, so the
+client no longer checks.
 
 ## The order ticket
 

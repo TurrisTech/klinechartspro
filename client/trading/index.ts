@@ -1,5 +1,4 @@
 import type { ChartProPane, KLineChartPro } from '../../src'
-import { hasFeature } from '../capabilities'
 import type { SimQuote } from './api'
 import { mountTradingDock } from './dock'
 import { PaperTradingSession } from './session'
@@ -34,9 +33,7 @@ export interface PaperTradingController {
   teardown(): void
 }
 
-export function mountPaperTrading(chartPro: KLineChartPro, container: HTMLElement): PaperTradingController | null {
-  if (!hasFeature('sim')) return null
-
+export function mountPaperTrading(chartPro: KLineChartPro, container: HTMLElement): PaperTradingController {
   const session = new PaperTradingSession()
   let onOpenChange: (open: boolean) => void = () => {}
   let onTicketOpenChange: (open: boolean) => void = () => {}

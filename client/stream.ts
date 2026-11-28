@@ -1,5 +1,5 @@
 import { getToken, sessionRejected } from './authtoken'
-import { capabilities, hasFeature } from './capabilities'
+import { capabilities } from './capabilities'
 import { STREAM_URL } from './config'
 import type { NotificationWire, OHLCVBar, StreamClientMessage, StreamError, StreamServerMessage, IndicatorPoint, SeriesDoc } from './ohlcv'
 
@@ -12,7 +12,7 @@ const RECONNECT_MAX_MS = 30_000
 // Application-level keepalive. Traefik closes an idle WebSocket well before an FX market
 // goes quiet enough to produce no bars for minutes at a stretch, and a browser gets no
 // event when that happens mid-silence — the socket simply stops delivering. `ping` is the
-// sanctioned probe (feature "stream.ping"); a missing `pong` is the only reliable signal
+// sanctioned probe; a missing `pong` is the only reliable signal
 // that a socket which still reads as OPEN is actually dead.
 const PING_INTERVAL_MS = 25_000
 const PONG_TIMEOUT_MS = 10_000
@@ -471,9 +471,7 @@ export class StreamClient {
       symbol,
       interval,
       updates: 'all',
-      backfill: hasFeature('stream.backfill')
-        ? Math.min(BACKFILL_BAR_COUNT, capabilities().limits.maxBackfillBarCount)
-        : undefined
+      backfill: Math.min(BACKFILL_BAR_COUNT, capabilities().limits.maxBackfillBarCount)
     }
   }
 
@@ -591,7 +589,6 @@ export class StreamClient {
 
   private startKeepalive(): void {
     this.stopKeepalive()
-    if (!hasFeature('stream.ping')) return
     this.pingTimer = setInterval(() => {
       if (this.ws?.readyState !== WebSocket.OPEN) return
       this.ws.send(JSON.stringify({ action: 'ping', id: 'keepalive' }))

@@ -96,7 +96,7 @@ const CAPABILITIES = {
   version: 'test',
   serverTime: 0,
   intervals: ['1h', '1D', '1W', '1M'],
-  features: ['levels.intervals', 'levels.dates', 'levels.computedThrough'],
+  features: [],
   limits: {
     maxBarsPerRequest: 5000,
     maxBatchRequests: 12,

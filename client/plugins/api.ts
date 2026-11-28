@@ -1,4 +1,3 @@
-import { hasFeature } from '../capabilities'
 import { apiGet, apiUrl, OhlcvApiError, serverFetch } from '../config'
 import type { PointsRequest, SignalCatalogueEntry, SignalSpec } from './types'
 import type { Page } from '../paging'
@@ -47,17 +46,15 @@ export function loadPluginCatalogue(): Promise<PluginCatalogue> {
 
 let signalCatalogue: Promise<SignalCatalogueEntry[]> | null = null
 
-/** `GET /plugins/signals`, once per page; empty on a server without the feature. */
+/** `GET /plugins/signals`, once per page. */
 export function loadSignalCatalogue(): Promise<SignalCatalogueEntry[]> {
   if (!signalCatalogue) {
-    signalCatalogue = hasFeature('plugins.signals')
-      ? apiGet<{ signals: SignalCatalogueEntry[] }>('/plugins/signals')
-          .then((r) => r.signals)
-          .catch((err) => {
-            signalCatalogue = null
-            throw err
-          })
-      : Promise.resolve([])
+    signalCatalogue = apiGet<{ signals: SignalCatalogueEntry[] }>('/plugins/signals')
+      .then((r) => r.signals)
+      .catch((err) => {
+        signalCatalogue = null
+        throw err
+      })
   }
   return signalCatalogue
 }

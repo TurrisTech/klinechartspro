@@ -19,11 +19,9 @@ import { loadStarredTimeframes, saveStarredTimeframes } from './preferences'
 import {
   type BarReplayController,
   bootReplay,
-  clearReplay,
   currentIntent,
   mountBarReplay,
-  type ReplayBoot,
-  replayAvailable
+  type ReplayBoot
 } from './replay'
 import { mountPaperTrading, type PaperTradingController } from './trading'
 import { loadWatches, mountPriceWatches, type PriceWatchesController } from './watch'
@@ -318,8 +316,7 @@ async function mountWall(container: HTMLElement, options: WallOptions): Promise<
   // state (client/replay/persist.ts) read before anything is built, because the datafeed,
   // the read clock and the plugins' stream are all construction-time: a replay wall loads
   // its history clamped to the cursor and its plugins never hear a live point.
-  const intent = replayAvailable() ? currentIntent() : null
-  if (!replayAvailable()) clearReplay()
+  const intent = currentIntent()
   const replayBoot: ReplayBoot | null = intent ? bootReplay(intent, '1m') : null
 
   // Svelte's mount() appends to its target rather than replacing its contents, so a prior
@@ -491,15 +488,15 @@ async function mountWall(container: HTMLElement, options: WallOptions): Promise<
   // this one. Mounted before the bell, so the two sit side by side in that order. A new alert
   // starts on the active pane's instrument and timeframe.
   //
-  // A live alert that fires is raised through the server where it can take one (`durableSink`,
-  // feature `notification_raise`): stored, shown on every tab, and delivered to the account's
+  // A live alert that fires is raised through the server (`durableSink`, POST /notifications):
+  // stored, shown on every tab, and delivered to the account's
   // channels (Pushover, Telegram) like a watch's. A bar replay's notifications never go this way
   // -- the replay raises its own into the centre directly.
   // An alert can watch a saved strategy's entries: the Lab is registered with the alerts here,
   // which never import it (alerts/strategies.ts, client/builtins.ts).
   registerBuiltinStrategies()
   const alertsRuntime = await startAlerts(
-    hasFeature('notification_raise') ? durableSink(notifications, raiseNotification) : notifications
+    durableSink(notifications, raiseNotification)
   )
   const alertManager = mountAlertManager(chartPro, alertsRuntime, {
     bounds: container,
@@ -508,9 +505,8 @@ async function mountWall(container: HTMLElement, options: WallOptions): Promise<
     context: () => wallEditorContext(chartPro, (template, paneId) => pluginHost.settingsModel(template)?.read(paneId) ?? null)
   })
 
-  // The paper-trading account: the panel dock below the chart and the per-pane overlays.
-  // Gated on the server's `sim` capability (returns null otherwise); its rail button is added
-  // in mountChartExtras (wall/extras.ts) beside the stream status.
+  // The paper-trading account: the panel dock below the chart and the per-pane overlays. Its
+  // rail button is added in mountChartExtras (wall/extras.ts) beside the stream status.
   // A replay wall mounts the replay dock instead (client/replay/index.ts); a live wall the
   // paper account. The "Replay" rail button starts one here, or exits it there.
   if (replayBoot) {
@@ -562,40 +558,29 @@ async function mountWall(container: HTMLElement, options: WallOptions): Promise<
 
   // LEVEL ALERTS: a level clicked on the Levels indicator is a price watch too -- price entering
   // the level's zone -- on the same backend as the lines above, so it fires with the tab
-  // closed on a live wall and against the walked bars on a replay wall. Without `watch` a live
-  // wall has no backend, and the levels stay read-only.
+  // closed on a live wall and against the walked bars on a replay wall.
   levels.alerts.connect(
     replay
       ? { store: replay.watches.store, canWatch: (target) => replay?.watches.canWatch(target) ?? null }
-      : hasFeature('watch')
-        ? { store: await loadWatches() }
-        : null
+      : { store: await loadWatches() }
   )
 
   // The Notification Center, and the server store behind it. The two modules meet only
   // here: `client/watch/notifications.ts` is a `NotificationBackend` (client/notifications
   // knows nothing about watches), and a row arriving live also means a watch just changed
   // status server-side, which is the one thing that tells this tab to re-read its lines.
-  const remoteNotifications = hasFeature('notifications')
-    ? createRemoteNotifications((row) => {
-        notifications.accept(row)
-        if (row.source === 'watch') watches?.refresh()
-      })
-    : null
-  if (remoteNotifications) void notifications.attach(remoteNotifications)
+  const remoteNotifications = createRemoteNotifications((row) => {
+    notifications.accept(row)
+    if (row.source === 'watch') watches?.refresh()
+  })
+  void notifications.attach(remoteNotifications)
   // Where live notifications are delivered beyond the dashboard: the Delivery window
   // (client/notifications/channels), opened from the bell's dropdown. The bell knows only a
   // label and a click.
-  const deliverySettings = hasFeature('notification_channels')
-    ? createChannelSettings({ api: new HttpChannelsApi(), bounds: container })
-    : null
-  const notificationCenter = mountNotificationCenter(
-    chartPro,
-    notifications,
-    deliverySettings
-      ? [{ label: 'Delivery…', title: 'Send live notifications to Pushover or Telegram', onClick: () => deliverySettings.open() }]
-      : []
-  )
+  const deliverySettings = createChannelSettings({ api: new HttpChannelsApi(), bounds: container })
+  const notificationCenter = mountNotificationCenter(chartPro, notifications, [
+    { label: 'Delivery…', title: 'Send live notifications to Pushover or Telegram', onClick: () => deliverySettings.open() }
+  ])
 
   // The pane the user last touched, which is where a body-level card opens on a page wide
   // enough to span displays (client/chrome/focus.ts).

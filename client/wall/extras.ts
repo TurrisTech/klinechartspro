@@ -2,7 +2,7 @@ import type { KLineChartPro } from '../../src'
 import { logout } from '../auth'
 import { capabilities, hasFeature } from '../capabilities'
 import { attachToSlot } from '../chrome/slot'
-import { clearReplay, replayAvailable, startReplayFlow, takeReplayNotice } from '../replay'
+import { clearReplay, startReplayFlow, takeReplayNotice } from '../replay'
 import { stream, type StreamRefusal, type StreamStatus } from '../stream'
 import type { PaperTradingController } from '../trading'
 import type { createWorkspaceSwitcher } from '../workspaces/menu'
@@ -51,8 +51,8 @@ export function mountChartExtras(
 
   // Paper-trading toggle: no top-toolbar button by design -- it lives in the rail footer's
   // lower-left corner, beside the stream status and version. Prompt 2's "Bar replay" button
-  // goes right next to it. Only present when the server advertises the `sim` capability
-  // (mountPaperTrading returns null otherwise).
+  // goes right next to it. Only on a live wall: a replay wall mounts its own dock instead, so
+  // `paper` is null there.
   if (paper) {
     const paperButton = document.createElement('button')
     paperButton.type = 'button'
@@ -76,47 +76,44 @@ export function mountChartExtras(
   }
 
   // Bar replay toggle, right next to Paper. On a live wall it opens the start dialog (and
-  // rebuilds the wall in replay mode); on a replay wall it exits replay. Only present when
-  // the server advertises both `sim` and `asof`.
-  if (replayAvailable()) {
-    const replayButton = document.createElement('button')
-    replayButton.type = 'button'
-    replayButton.className = `wd-rail-button${replay.inReplay ? ' is-on' : ''}`
-    const idleTitle = replay.inReplay ? 'Exit bar replay (it is kept: Replay → Sessions resumes it)' : 'Bar replay: step through history from a date you choose, or resume a past replay'
-    const showIdle = (): void => {
-      replayButton.textContent = 'Replay'
-      replayButton.title = idleTitle
-    }
-    showIdle()
-    // Leaving keeps the replay -- the start dialog's Sessions tab resumes it -- so, like the
-    // controls' own Exit, it is one press.
-    replayButton.addEventListener('click', () => {
-      if (replay.inReplay) {
-        clearReplay()
-        replay.rebuild()
-        return
-      }
-      // The start dialog needs the store probed first; say so while it is. An instrument with
-      // nothing to replay still opens it, on Sessions, saying why (startReplayFlow).
-      replayButton.disabled = true
-      replayButton.textContent = 'Replay…'
-      void startReplayFlow(chartPro, replayButton, replay.rebuild)
-        .catch((err) => {
-          console.error('[replay] could not open the start dialog', err)
-          railNote(replayButton, "Couldn't open replay")
-        })
-        .finally(() => {
-          replayButton.disabled = false
-          showIdle()
-        })
-    })
-    footer.appendChild(replayButton)
-    // A replay that could not open drops the page on this live wall (client/replay/index.ts
-    // `takeReplayNotice`): say why beside the button that reopens it, once the rail is laid out.
-    // Longer than a press's note: nobody pressed anything here, so nobody is looking yet.
-    const notice = replay.inReplay ? null : takeReplayNotice()
-    if (notice) requestAnimationFrame(() => railNote(replayButton, notice, 10_000))
+  // rebuilds the wall in replay mode); on a replay wall it exits replay.
+  const replayButton = document.createElement('button')
+  replayButton.type = 'button'
+  replayButton.className = `wd-rail-button${replay.inReplay ? ' is-on' : ''}`
+  const idleTitle = replay.inReplay ? 'Exit bar replay (it is kept: Replay → Sessions resumes it)' : 'Bar replay: step through history from a date you choose, or resume a past replay'
+  const showIdle = (): void => {
+    replayButton.textContent = 'Replay'
+    replayButton.title = idleTitle
   }
+  showIdle()
+  // Leaving keeps the replay -- the start dialog's Sessions tab resumes it -- so, like the
+  // controls' own Exit, it is one press.
+  replayButton.addEventListener('click', () => {
+    if (replay.inReplay) {
+      clearReplay()
+      replay.rebuild()
+      return
+    }
+    // The start dialog needs the store probed first; say so while it is. An instrument with
+    // nothing to replay still opens it, on Sessions, saying why (startReplayFlow).
+    replayButton.disabled = true
+    replayButton.textContent = 'Replay…'
+    void startReplayFlow(chartPro, replayButton, replay.rebuild)
+      .catch((err) => {
+        console.error('[replay] could not open the start dialog', err)
+        railNote(replayButton, "Couldn't open replay")
+      })
+      .finally(() => {
+        replayButton.disabled = false
+        showIdle()
+      })
+  })
+  footer.appendChild(replayButton)
+  // A replay that could not open drops the page on this live wall (client/replay/index.ts
+  // `takeReplayNotice`): say why beside the button that reopens it, once the rail is laid out.
+  // Longer than a press's note: nobody pressed anything here, so nobody is looking yet.
+  const notice = replay.inReplay ? null : takeReplayNotice()
+  if (notice) requestAnimationFrame(() => railNote(replayButton, notice, 10_000))
 
   // The Strategy Lab, in a tab of its own so the wall stays where it is.
   const labLink = document.createElement('a')
