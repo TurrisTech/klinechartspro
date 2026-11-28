@@ -12,7 +12,7 @@ import { installWindow } from '../plugins/testing'
 // every test file in one process (client/preferences.test.ts says why both matter).
 installWindow()
 const pristineFetch = globalThis.fetch
-const { StrategyStore, preferencesPersistence } = await import('./store')
+const { StrategyStore, localPersistence, preferencesPersistence } = await import('./store')
 const { rank85Strategy } = await import('./model')
 const { NOW } = await import('./testdata')
 
@@ -117,5 +117,122 @@ describe('a save, as another tab hears of it', () => {
     expect(heard).toEqual(['First', 'Second', null])
     // Each word came after the write it is about, and the read it started after that.
     expect(server.log).toEqual(['GET', 'GET', 'PUT', 'GET', 'PUT', 'GET', 'PUT', 'GET'])
+  })
+})
+
+describe('two tabs saving at once', () => {
+  // Each tab wrote the index whole, from its own list: the write that landed second, made again
+  // on the first one's document after its 412, put back its own list and dropped the other's
+  // new strategy from the index (its document stayed, listed nowhere).
+  test('two tabs saving new strategies at about the same time both keep theirs', async () => {
+    resetServer()
+    const one = await tab()
+    const two = await tab()
+    one.save(named('One'), NOW)
+    two.save(named('Two'), NOW)
+    await settled()
+
+    // The second write lost the race and was made again on the first one's document.
+    expect(server.conflicts).toBe(1)
+    const reader = await tab()
+    expect(reader.list().map((s) => s.name)).toEqual(['One', 'Two'])
+  })
+
+  test('a delete in one tab and a save in another keep each other', async () => {
+    resetServer()
+    const first = await tab()
+    const kept = named('Kept')
+    const gone = named('Gone')
+    first.save(kept, NOW)
+    first.save(gone, NOW)
+    await settled()
+
+    // The delete is written second, so it is the one made again on the other tab's document.
+    const one = await tab()
+    const two = await tab()
+    const added = named('New')
+    one.save(added, NOW)
+    two.remove(gone.id)
+    await settled()
+
+    expect(server.conflicts).toBe(1)
+    expect((server.data.strategies as { order: string[] }).order).toEqual([kept.id, added.id])
+    const reader = await tab()
+    expect(reader.list().map((s) => s.name)).toEqual(['Kept', 'New'])
+  })
+
+  test('in this browser’s storage too, two tabs saving new strategies both keep theirs', async () => {
+    const map = new Map<string, string>()
+    const storage = {
+      get length() {
+        return map.size
+      },
+      key: (i: number) => [...map.keys()][i] ?? null,
+      getItem: (k: string) => map.get(k) ?? null,
+      setItem: (k: string, v: string) => void map.set(k, v),
+      removeItem: (k: string) => void map.delete(k),
+      clear: () => map.clear()
+    } as Storage
+    const stores = [new StrategyStore(localPersistence(() => storage)), new StrategyStore(localPersistence(() => storage))]
+    try {
+      const [one, two] = stores
+      await one.load()
+      await two.load()
+      one.save(named('One'), NOW)
+      two.save(named('Two'), NOW)
+      const reader = new StrategyStore(localPersistence(() => storage))
+      stores.push(reader)
+      await reader.load()
+      expect(reader.list().map((s) => s.name)).toEqual(['One', 'Two'])
+    } finally {
+      for (const s of stores) s.dispose()
+    }
+  })
+})
+
+describe('a read of the set between a save and its write', () => {
+  // The page reads the set again whenever another tab saves (plugin.ts), and a Save is written
+  // half a second later (preferences.ts' debounce). A read in between found the set without the
+  // save: the page dropped its new strategy from its list -- the Lab's editor then held it as
+  // never saved -- and the next save wrote an index without it. A delete came back the same way.
+  test('keeps what this page saved, and the next save still lists it', async () => {
+    resetServer()
+    const here = await tab()
+    here.save(named('Mine'), NOW)
+    await here.load(true)
+    expect(here.list().map((s) => s.name)).toEqual(['Mine'])
+
+    await settled()
+    here.save(named('Next'), NOW)
+    await settled()
+    const reader = await tab()
+    expect(reader.list().map((s) => s.name)).toEqual(['Mine', 'Next'])
+  })
+
+  test('and a delete stays deleted', async () => {
+    resetServer()
+    const here = await tab()
+    const gone = named('Gone')
+    here.save(gone, NOW)
+    await settled()
+    here.remove(gone.id)
+    await here.load(true)
+    expect(here.get(gone.id)).toBeNull()
+    expect(here.list()).toEqual([])
+  })
+
+  test('once written, a save is no longer laid over what is read: a delete elsewhere is seen', async () => {
+    resetServer()
+    const here = await tab()
+    const mine = named('Mine')
+    here.save(mine, NOW)
+    await settled()
+
+    const other = await tab()
+    other.remove(mine.id)
+    await settled()
+    await here.load(true)
+    expect(here.get(mine.id)).toBeNull()
+    expect(here.list()).toEqual([])
   })
 })

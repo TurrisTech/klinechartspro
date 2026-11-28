@@ -3,7 +3,11 @@
 //
 // One key PER STRATEGY plus an index, for the reason client/workspaces/store.ts gives: the
 // document resolves a conflict by replaying only the keys a write carried, so two tabs saving
-// two different strategies merge instead of one dropping the other.
+// two different strategies merge instead of one dropping the other. The index is the one key every
+// save and delete writes, so it is written as an EDIT BY ID on the index as stored when the write
+// goes out (preferences.ts `updatePreference`, made again after a 412): an id another tab stored
+// meanwhile is kept. Until 2026-11-28 each tab wrote its own list whole, and of two tabs saving
+// new strategies at about the same time the second dropped the first one's from the index.
 //
 //   strategies        -> { version, order: string[] }        (the index)
 //   strategy.<id>     -> the strategy (model.ts `Strategy`)
@@ -136,9 +140,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
+/** One change to the set, by id: made on this page's copy at once, on the stored set when it is
+ * written, and on every read of the set until then. */
+type Edit = { kind: 'saved'; id: string; strategy: Strategy } | { kind: 'removed'; id: string }
+
+/** The ids an index lists, in order, whatever else it holds. */
+function indexOrder(index: unknown): string[] {
+  return isRecord(index) && Array.isArray(index.order) ? index.order.filter((id): id is string => typeof id === 'string') : []
+}
+
+/** `edit` on an index's ids: every other id in it is kept where it is. */
+function editOrder(order: string[], edit: Edit): string[] {
+  if (edit.kind === 'removed') return order.filter((id) => id !== edit.id)
+  return order.includes(edit.id) ? order : [...order, edit.id]
+}
+
 export class StrategyStore {
   private rows = new Map<string, Strategy>()
   private order: string[] = []
+  /** This page's saves and deletes not yet confirmed written, in order. */
+  private unwritten: Edit[] = []
   private readonly listeners = new Set<(id: string | null) => void>()
   /** Set when the stored set could not be read. Nothing is written then. */
   loadError = ''
@@ -164,8 +185,7 @@ export class StrategyStore {
       this.loadError = 'Your saved strategies could not be read, so nothing is saved until they are. Reload the page to try again.'
       data = {}
     }
-    const index = isRecord(data[INDEX_KEY]) ? (data[INDEX_KEY] as Record<string, unknown>) : null
-    const order = index && Array.isArray(index.order) ? index.order.filter((id): id is string => typeof id === 'string') : []
+    const order = indexOrder(data[INDEX_KEY])
     this.rows.clear()
     for (const id of order) {
       const strategy = readStrategy(data[`${DOC_PREFIX}${id}`])
@@ -173,6 +193,11 @@ export class StrategyStore {
       else console.warn(`[lab] dropping saved strategy ${id}: it no longer reads`)
     }
     this.order = order.filter((id) => this.rows.has(id))
+    // What this page saved or deleted and has not yet written is not in what was read. Laid over
+    // it, a read landing between a Save and its write -- another tab's word, inside preferences.ts'
+    // debounce -- keeps the save (and a delete deleted): until 2026-11-28 the page dropped its new
+    // strategy from its list, and the Lab's editor then held it as never saved.
+    for (const edit of this.unwritten) this.apply(edit)
     this.emit(null)
   }
 
@@ -193,18 +218,19 @@ export class StrategyStore {
     const saved: Strategy = { ...structuredClone(strategy), updatedAt: now }
     const bytes = JSON.stringify(saved).length
     if (bytes > MAX_STRATEGY_BYTES) throw new Error(`this strategy is ${(bytes / 1000).toFixed(1)} kB, over the ${MAX_STRATEGY_BYTES / 1000} kB a saved one may be`)
-    this.rows.set(saved.id, saved)
-    if (!this.order.includes(saved.id)) this.order.push(saved.id)
-    this.write({ kind: 'saved', id: saved.id }, saved)
+    const edit: Edit = { kind: 'saved', id: saved.id, strategy: saved }
+    this.apply(edit)
+    this.write(edit)
     this.emit(saved.id)
     return saved
   }
 
   remove(id: string): void {
     if (this.loadError) throw new Error(this.loadError)
-    if (!this.rows.delete(id)) return
-    this.order = this.order.filter((o) => o !== id)
-    this.write({ kind: 'removed', id }, undefined)
+    if (!this.rows.has(id)) return
+    const edit: Edit = { kind: 'removed', id }
+    this.apply(edit)
+    this.write(edit)
     this.emit(id)
   }
 
@@ -235,18 +261,30 @@ export class StrategyStore {
     this.listeners.clear()
   }
 
-  /** Write a strategy's key (`value`, or gone) and the index, and tell the other tabs once BOTH
-   * are written: they read the set on the word. preferences.ts sends the two in one PUT, and tells
-   * each key's `written` in turn. A write it refuses is never announced. */
-  private write(message: SavedMessage, value: Strategy | undefined): void {
-    const index = { version: INDEX_VERSION, order: [...this.order] }
+  /** `edit` on this page's copy. */
+  private apply(edit: Edit): void {
+    if (edit.kind === 'saved') this.rows.set(edit.id, edit.strategy)
+    else this.rows.delete(edit.id)
+    this.order = editOrder(this.order, edit)
+  }
+
+  /** Write `edit` -- the strategy's own key whole (or gone), the index by id on the index as stored
+   * -- and tell the other tabs once BOTH are written: they read the set on the word. preferences.ts
+   * sends the two in one PUT, and tells each key's `written` in turn. A write it refuses is never
+   * announced, and stays laid over this page's reads. */
+  private write(edit: Edit): void {
+    this.unwritten.push(edit)
     let waiting = 2
     const written = (): void => {
       waiting -= 1
-      if (waiting === 0) this.announce(message)
+      if (waiting > 0) return
+      const at = this.unwritten.indexOf(edit)
+      if (at >= 0) this.unwritten.splice(at, 1)
+      this.announce({ kind: edit.kind, id: edit.id })
     }
-    this.persistence.update(`${DOC_PREFIX}${message.id}`, () => value, written)
-    this.persistence.update(INDEX_KEY, () => index, written)
+    const value = edit.kind === 'saved' ? edit.strategy : undefined
+    this.persistence.update(`${DOC_PREFIX}${edit.id}`, () => value, written)
+    this.persistence.update(INDEX_KEY, (stored) => ({ version: INDEX_VERSION, order: editOrder(indexOrder(stored), edit) }), written)
   }
 
   private announce(message: SavedMessage): void {
