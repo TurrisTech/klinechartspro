@@ -162,11 +162,12 @@ a fired line grey.
 
 ## Gating
 
-`mountPriceWatches` returns null unless the server advertises `watch` — **or a `store` is
-handed in**, which is what a replay does. An older server cannot hold a watch, and a
-browser-side monitor is not a substitute for one on a live wall: it cannot fire with the tab
-closed, which is the whole feature. On a replay wall it is the only thing that *could* work,
-so replay watches need no server support at all.
+`mountPriceWatches` draws the server's watches on a live wall, or the `store` it is handed, which
+is what a replay does. (It returned null on a server without `watch` until 2026-11-28; every
+server has it, so the client no longer checks.) A browser-side monitor is not a substitute for
+the server's on a live wall: it cannot fire with the tab closed, which is the whole feature. On a
+replay wall it is the only thing that *could* work, so replay watches need no server support at
+all.
 
 `canWatch` is the other half of that: a wall can show instruments the backend does not watch
 (a replay walks exactly one), and the create menu shows the reason instead of six rows that

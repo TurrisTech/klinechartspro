@@ -1,6 +1,6 @@
 import type { Period } from '../src'
 import { type Capabilities, capabilities } from './capabilities'
-import { isInterval, parseInterval, resolutionDurationMs, resolutionToPeriod } from './time/intervals'
+import { resolutionDurationMs, resolutionToPeriod } from './time/intervals'
 
 // The selectable periods are exactly what the server advertises in /capabilities.intervals
 // — asking for anything else is a guaranteed 400. Sorted shortest-first; the server sends
@@ -25,10 +25,9 @@ function scopedKey(vendor: string, ticker: string): string {
  * The advertised interval codes `vendor:ticker` can be charted at.
  *
  * A code the server scopes (`scopedIntervals`; 5s, which exists for the FX pairs it is fed
- * for and nowhere else) is offered only for the instruments it names. Fails CLOSED: from a
- * server that does not advertise the map, a seconds code is offered nowhere -- such a server
- * cannot say where one exists, and offering it everywhere offers an empty chart almost
- * everywhere. Every other code is derived from a base every instrument stores.
+ * for and nowhere else) is offered only for the instruments it names; a code the map does not
+ * name is offered for every instrument. The server always answers the map, naming a code with
+ * nobody to serve with an empty list.
  */
 export function offeredIntervalCodes(
   vendor: string,
@@ -36,12 +35,10 @@ export function offeredIntervalCodes(
   caps: Capabilities = capabilities()
 ): string[] {
   const scoped = caps.scopedIntervals ?? {}
-  const scoping = caps.features.includes('scopedIntervals')
   const key = scopedKey(vendor, ticker)
   return caps.intervals.filter((code) => {
     const named = scoped[code]
-    if (named) return named.some((item) => scopedKey(...splitScopedItem(item)) === key)
-    return scoping || !(isInterval(code) && parseInterval(code).unit === 's')
+    return named ? named.some((item) => scopedKey(...splitScopedItem(item)) === key) : true
   })
 }
 

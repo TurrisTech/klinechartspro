@@ -7,7 +7,7 @@
 // was before the server could hold them.
 //
 // Who uses it: the live alert monitor (client/alerts/monitor.ts), handed this sink by
-// client/index.ts when the server advertises `notification_raise`. A bar replay does NOT: its
+// client/index.ts on a live wall. A bar replay does NOT: its
 // rows are about a past market, raised into the centre directly, and this sink refuses to post
 // one even if handed it (LOCAL_ONLY_SOURCES) -- the server refuses them as well.
 //

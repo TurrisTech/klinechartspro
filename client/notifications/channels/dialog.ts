@@ -1,6 +1,5 @@
 // The Delivery window: where this account's live notifications go beyond the dashboard. Opened
-// from the bell's dropdown (client/index.ts hands the bell a "Delivery…" action when the server
-// advertises `notification_channels`).
+// from the bell's dropdown (client/index.ts hands the bell a "Delivery…" action).
 //
 // One card per channel the SERVER lists, each built from the fields it publishes -- a password
 // box for a secret (empty means "keep the saved one"), a select for choices, a Find button where

@@ -1,4 +1,3 @@
-import { hasFeature } from '../capabilities'
 import { watchApi } from './api'
 import type { SourceCatalogue } from './api'
 import type { Watch, WatchDraft, WatchSource } from './types'
@@ -146,12 +145,11 @@ export class WatchStore {
 
 let loading: Promise<WatchStore> | null = null
 
-/** The page's store, built once. Empty (and inert) on a server without the `watch` feature,
- * so an older server simply has no watches rather than a wall of failed requests. */
+/** The page's store, built once. */
 export function loadWatches(): Promise<WatchStore> {
   if (!loading) {
     const store = new WatchStore()
-    loading = hasFeature('watch') ? store.load().then(() => store) : Promise.resolve(store)
+    loading = store.load().then(() => store)
   }
   return loading
 }

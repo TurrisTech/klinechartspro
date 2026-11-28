@@ -268,9 +268,9 @@ jumps to one). The alerts read the catalogue through `loadSignalCatalogue` (`api
 plugin-facing `facilities.signals` that once let one plugin read another's labelled points was
 never used by any plugin and was removed on 2026-10-11, along with `client/krev/api.ts`.
 
-The catalogue is gated on the `plugins.signals` feature (empty on an older server). A server
-from before it sent `signal` as a boolean, which the client no longer reads: every deployed
-server publishes the label. Tests: `client/tsregistry/signals.test.ts`.
+The catalogue is always fetched (every server publishes it since the `plugins.signals` feature,
+which the client no longer checks). A server from before it sent `signal` as a boolean, which
+the client no longer reads: every deployed server publishes the label. Tests: `client/tsregistry/signals.test.ts`.
 
 ## Built-ins
 

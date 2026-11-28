@@ -28,7 +28,7 @@ const caps = (over: Partial<Capabilities>): Capabilities => ({
   version: 'test',
   serverTime: 0,
   intervals: ['1D', '1h', '1m', '5s'],
-  features: ['scopedIntervals'],
+  features: [],
   limits: {
     maxBarsPerRequest: 5000,
     maxBatchRequests: 12,
@@ -70,9 +70,10 @@ describe('offeredIntervalCodes', () => {
     expect(offeredIntervalCodes('oanda', 'EURUSD', none)).not.toContain('5s')
   })
 
-  test('a server without the map offers no seconds code at all, and everything else', () => {
-    const older = caps({ features: [] })
-    expect(offeredIntervalCodes('oanda', 'EURUSD', older)).toEqual(['1D', '1h', '1m'])
+  test('a code the map does not name is offered for every instrument', () => {
+    const unnamed = caps({ scopedIntervals: {} })
+    expect(offeredIntervalCodes('oanda', 'XAUUSD', unnamed)).toEqual(['1D', '1h', '1m', '5s'])
+    expect(offeredIntervalCodes('coinbase', 'BTCUSD', unnamed)).toEqual(['1D', '1h', '1m', '5s'])
   })
 })
 

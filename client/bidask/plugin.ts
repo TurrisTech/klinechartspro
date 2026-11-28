@@ -26,7 +26,7 @@ export function createBidAskPlugin(): IndicatorPlugin {
   let facilities: PluginFacilities | null = null
   return {
     id: 'bidask',
-    feature: 'getbars.columns',
+    feature: null,
     register(f: PluginFacilities): IndicatorGroup[] {
       facilities = f
       return [...registerBidAskIndicator(), ...registerSpreadIndicator()]

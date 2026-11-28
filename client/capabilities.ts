@@ -1,48 +1,23 @@
 import { apiGet } from './config'
 
 // `GET /capabilities` — what this server supports, so the client degrades instead of
-// probing for 400s. Mirrors the `Capabilities` model in schemas.py.
+// probing for 400s. The `Capabilities` model in wdashboard-server's schemas.py.
 
+// The features this client reads: each is one the server advertises only where it can serve
+// it. A feature every server advertises unconditionally is not read -- the client assumes it
+// (2026-11-28: getbars.columns, levels.intervals, stream.ping, stream.backfill,
+// scopedIntervals, indicators.resolve, plugins.signals, asof, sim, notifications,
+// notification_raise, notification_channels and watch stopped being checked).
 export type Feature =
-  // `baseIntervals` on /capabilities: the stored intervals per vendor.
-  | 'baseIntervals'
-  // `scopedIntervals` on /capabilities: interval codes offered only for the instruments that
-  // hold a series at them (5s). Absent, the server scopes nothing -- and a seconds code from
-  // such a server is offered nowhere (client/periods.ts `offeredIntervalCodes`).
-  | 'scopedIntervals'
-  | 'getbars.columns'
-  | 'getbars.batch'
-  | 'getbars.limit'
-  | 'levels.intervals'
-  | 'levels.dates'
-  | 'stream.ping'
-  | 'stream.backfill'
-  // GET /instrument, and a `config` block on each /search result.
-  | 'instrument.config'
-  // Server-computed indicators: GET /indicators, /indicators/values and `indicator`
-  // subscriptions on WS /stream (wdashboard-server services/indicators.py).
+  // Server-computed indicators (wdashboard-server services/indicators). Unconditional on the
+  // server, but the registry rows name it as the feature their entry needs, so it is read.
   | 'indicators'
-  // The persisted half (config table + algo DB); informational for the client.
-  | 'indicators.persisted'
-  // GET /indicators/resolve — per-instance warm-up and servability. Gated on, because a
-  // server without it 404s, and a 404 alone cannot be told from "that series is unknown".
-  | 'indicators.resolve'
-  // GET /plugins and GET /plugins/{id}/values — the indicator plugin host
-  // (wdashboard_server/plugins). Every plugin's points come through one route body; the
-  // `plugins` table names what is mounted. Informational: every server since the host has it,
-  // and the client reads the unified route without asking (client/plugins/api.ts).
-  | 'plugins'
-  // GET /plugins/signals and /plugins/{id}/signals -- the published signal labels
-  // (client/plugins/README.md "Signals"). With it, a labelling plugin's points carry
-  // `signal` as the label id (`'long'`, `'top'`) rather than a boolean; without it the
-  // catalogue is not asked for (client/plugins/api.ts `loadSignalCatalogue`).
-  | 'plugins.signals'
   // WS /stream `subscribe {plugin, variant, vendor, symbol, interval}` -- a plugin's points
   // pushed as the research feed writes them (wdashboard-server services/framerelay.py). The
   // `live` flag in GET /plugins says which plugins have such a channel. Absent, a stored
   // indicator's points change only on a reload or a range change.
   | 'plugins.live'
-  // GET /arev/values — AREV research predictions (wdashboard-server services/arev.py).
+  // GET /plugins/arev/values — AREV research predictions (wdashboard-server services/arev.py).
   // The client only registers its AREV templates and picker entries when advertised.
   | 'arev'
   // GET /plugins/arev21_outlier/values — arev21's p against adaptive lines, computed per read
@@ -52,21 +27,15 @@ export type Feature =
   // GET /mtf/graph — a signal family on several timeframes at once, its signal graph and entry
   // stars, built and cached on the server (wdashboard-server services/mtfgraph.py, 0.56.0). Every
   // multi-timeframe overlay (client/mtf/) and the alert manager's graph-entry operand read it and
-  // nothing else; absent (an older server) the overlays are not offered.
+  // nothing else; absent the overlays are not offered.
   | 'mtf_graph'
-  // GET /krev/values — krev01 k-NN reversal votes (wdashboard-server services/krev.py).
+  // GET /plugins/krev/values — krev01 k-NN reversal votes (wdashboard-server services/krev.py).
   // The client only registers its KREV template and picker entry when advertised.
   | 'krev'
   // GET /plugins/mtf01/values — the mtf01 multi-timeframe cascade (wdashboard-server
   // services/mtf01.py): the arrows in `points`, the trades they produced in the `trades`
   // array. The client registers its MTF01 template only when advertised.
   | 'strategy'
-  // The /sim/* route set — the paper-trading account (wdashboard-server sim/). The client
-  // only shows its "Paper" rail button and mounts the trading panel when advertised.
-  | 'sim'
-  // Every read route takes `asof` (wdashboard_server/services/asof.py), the read clock a
-  // bar replay clamps the chart to. With 'sim', gates the "Replay" rail button.
-  | 'asof'
   // GET /levels2 — support/resistance zones (wdashboard-server services/levels2.py),
   // served from the file store. The client only mounts the Zones layer when advertised.
   | 'levels2'
@@ -86,21 +55,6 @@ export type Feature =
   | 'auth'
   // GET/PUT /preferences — wherever 'auth' is (it needs the session).
   | 'preferences'
-  // GET /notifications, POST /notifications/{seen,clear}, and `notification` frames on
-  // WS /stream — what the server has raised for this owner (wdashboard_server/notify).
-  // Stored server-side, so a notification raised while every tab was closed is still there.
-  | 'notifications'
-  // POST /notifications — this page raises a row through the server (a live client alert), with
-  // an idempotency key so two tabs raise one row. Without it a client alert stays in its tab.
-  | 'notification_raise'
-  // /notifications/channels — where live notifications are delivered beyond the dashboard
-  // (Pushover, Telegram). Without it the bell offers no Delivery window.
-  | 'notification_channels'
-  // GET /watch/sources and the /watch CRUD — server-side conditions on live events
-  // (wdashboard_server/watch). The client only mounts price watches when advertised: on an
-  // older server there is nothing to hold them, and a browser-side monitor is not a
-  // substitute (it cannot fire with the tab closed, which is the whole feature).
-  | 'watch'
 
 export interface CapabilityLimits {
   maxBarsPerRequest: number
@@ -127,7 +81,8 @@ export interface Capabilities {
   version: string
   serverTime: number
   intervals: string[]
-  features: Feature[]
+  /** Every feature the server advertises, including the ones this client no longer reads. */
+  features: string[]
   limits: CapabilityLimits
   levels: LevelsCoverage[]
   /** The mounted indicator plugins; absent on a server without the host. */

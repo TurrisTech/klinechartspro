@@ -1,6 +1,5 @@
 import type { Chart, KLineData } from 'klinecharts'
 import type { ChartProPane, KLineChartPro, SymbolInfo } from '../../src'
-import { hasFeature } from '../capabilities'
 import { copyPendingText, copyText } from './clipboard'
 import { openWatchDialog } from './dialog'
 import { attachLongPress, type LongPress } from './longpress'
@@ -76,15 +75,13 @@ declare global {
   }
 }
 
-/** Null when there is nothing to draw watches from: with no `store` of its own this is a
- * view of the server's, and an older server cannot hold a watch. A browser-side monitor is
- * not a substitute for one on a LIVE wall -- it cannot fire with the tab closed, which is the
- * whole feature -- but it is exactly right for a replay, whose market only exists here. */
+/** With no `store` of its own this is a view of the server's. A browser-side monitor is not a
+ * substitute for one on a LIVE wall -- it cannot fire with the tab closed, which is the whole
+ * feature -- but it is exactly right for a replay, whose market only exists here. */
 export async function mountPriceWatches(
   chartPro: KLineChartPro,
   options: PriceWatchesOptions = {}
-): Promise<PriceWatchesController | null> {
-  if (!options.store && !hasFeature('watch')) return null
+): Promise<PriceWatchesController> {
   const store: WatchStore = options.store ?? (await loadWatches())
   const overlays = new WatchOverlays({
     onDragEnd: (watch, price) => openMoveDialog(watch, price)

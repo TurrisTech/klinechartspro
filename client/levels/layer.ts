@@ -1,5 +1,5 @@
 import type { OverlayCreate } from 'klinecharts'
-import { levelsCoverageFor, hasFeature } from '../capabilities'
+import { levelsCoverageFor } from '../capabilities'
 import { firedOnce, type PriceAlert } from '../chartlayers/alerts/hub'
 import { centredOn } from '../chartlayers/alerts/zone'
 import { darkenToward } from '../chartlayers/color'
@@ -180,12 +180,8 @@ function spanInWindow(span: LevelSpan, window: { from: number; to: number }): bo
   return span.to === null || span.to >= window.from
 }
 
-// The 'intervals' request param only narrows what the server sends when it advertises
-// support for it (client/capabilities.ts: 'levels.intervals'); otherwise every allowlisted
-// interval always comes back and per-timeframe visibility is a paint-time filter instead
-// (toOverlays, below) — either way the toggle works, only whether it saves a request differs.
-function requestedIntervals(config: LevelsConfig): string[] | undefined {
-  if (!hasFeature('levels.intervals')) return undefined
+// The 'intervals' request param narrows what the server sends to the visible timeframes.
+function requestedIntervals(config: LevelsConfig): string[] {
   return Object.entries(config.intervals)
     .filter(([, visible]) => visible)
     .map(([code]) => code)

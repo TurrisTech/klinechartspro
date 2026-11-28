@@ -1,5 +1,5 @@
 import type { ChartProPane, Datafeed, KLineChartPro, SymbolInfo } from '../../src'
-import { capabilities, hasFeature } from '../capabilities'
+import { capabilities } from '../capabilities'
 import { OhlcvApiError, setReadClock } from '../config'
 import type { NotificationSink } from '../notifications'
 import type { PluginHost } from '../plugins/host'
@@ -95,10 +95,6 @@ export interface ReplayBoot {
   intent: ReplayIntent
   hub: ReplayFeedHub
   datafeed: () => Datafeed
-}
-
-export function replayAvailable(): boolean {
-  return hasFeature('sim') && hasFeature('asof')
 }
 
 /** The stored intent, if the page is (still) in replay. */

@@ -55,7 +55,7 @@ be two records of one list.
 
 A live client alert is evaluated in the browser, but it should reach the phone and every other
 open tab like a watch does. `durableSink(center, raise)` is the sink that does it. The live alert
-monitor gets it from `client/index.ts` when the server advertises `notification_raise`.
+monitor gets it from `client/index.ts` on a live wall.
 
 - The row is raised **here at once**, so the bell does not wait on the network. It is also
   **posted** to the server (`raiseNotification`, `POST /notifications`), which stores it, pushes it
