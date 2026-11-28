@@ -8,10 +8,9 @@ import { phaseLabel } from '../plugins/legend'
 // The bid/ask of every bar, as a client plugin with two templates: the bid and ask closes on
 // the price pane (QUOTE:bidask) and their spread in a sub-pane (QUOTE:spread). One source per
 // binding, keyed by instrument and interval only, so both templates -- and two panes of one
-// wall showing the same series -- share a store. Gated on `getbars.columns` -- the one server
-// fact it needs -- and on nothing about the vendor: whether an instrument has quotes is
-// answered by its bars (api.ts `quoteOf`), and the legend says so when none of the loaded
-// bars do.
+// wall showing the same series -- share a store. Gated on nothing: every server serves
+// `/getbars?columns=all`, and whether an instrument has quotes is answered by its bars (api.ts
+// `quoteOf`), and the legend says so when none of the loaded bars do.
 
 const NAMES = new Set([TEMPLATE_NAME, SPREAD_TEMPLATE_NAME])
 
