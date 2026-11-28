@@ -50,7 +50,7 @@ function pane(chart: Chart): ChartProPane {
 }
 
 test('a pane carrying LAB:strategy runs the latest saved strategy over its span', async () => {
-  const store = new StrategyStore({ load: async () => ({}), save: () => {}, remove: () => {} })
+  const store = new StrategyStore({ load: async () => ({}), update: () => {} })
   await store.load()
   const strategy = rank85Strategy(NOW)
   strategy.name = 'Rank 85, 1h + 4h roots'
@@ -89,7 +89,7 @@ test('a pane carrying LAB:strategy runs the latest saved strategy over its span'
 }, 40_000)
 
 test('with nothing saved, the legend says where to make one', async () => {
-  const store = new StrategyStore({ load: async () => ({}), save: () => {}, remove: () => {} })
+  const store = new StrategyStore({ load: async () => ({}), update: () => {} })
   await store.load()
   const host = await createPluginHost({ plugins: [createLabPlugin({ store: async () => store, data: new FakeData() })], facilities: fakeFacilities() })
   hosts.push(host)
@@ -122,11 +122,11 @@ function storedSet() {
       reads.push(reader)
       return structuredClone(kept)
     },
-    save: (key, value) => {
-      kept[key] = structuredClone(value)
-    },
-    remove: (key) => {
-      delete kept[key]
+    update: (key, apply, written) => {
+      const value = apply(structuredClone(kept[key]))
+      if (value === undefined) delete kept[key]
+      else kept[key] = structuredClone(value)
+      written()
     }
   })
   return { persistence, reads }

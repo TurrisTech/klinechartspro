@@ -116,7 +116,7 @@ its plugin wrote (`child.raw.p` is arev's P(up)); `dir` is +1 in a top graph, �
 | `figtable.ts` | rows of figures as a table, each change under its value | — |
 | `export.ts` | entries and trades as CSV, a strategy to and from a JSON file | but `download` |
 | `data.ts` | `LabData` / `HttpLabData`: bars through the tiled path (bid/ask through `/getbars?columns=all`), `GET /plugins/{id}/signals`, points; held per page (`TailCache`, one read at a time), and for an alert's engine bounded at the alert search's 60,000 rows a series | — |
-| `store.ts` | saved strategies under `/preferences` (localStorage without it), one key each plus an index; saves announced on a BroadcastChannel | — |
+| `store.ts` | saved strategies under `/preferences` (localStorage without it), one key each plus an index; a save announced on a BroadcastChannel once it is written | — |
 | `catalogue.ts` | signal families with their registry params, the indicators a rule may compute, timeframes | — |
 | `session.ts` | `LabSession`, the page's state and actions: which strategy is open, the drafts and which are touched or unsaved, Save / Revert / Delete / New / a file read back, the header's instrument, window and holdout, running the draft (a newer run or Stop abandons the one before) and this session's runs -- given the store, the data layers, the catalogue and the clock | logic yes |
 | `editor.ts`, `results.ts`, `page.ts`, `overlay.ts` | the page (DOM); `page.ts` draws what the session holds after each action | — |
@@ -216,6 +216,10 @@ The user chose all of these when asked what the lab lacked:
   the overlay's store re-read `/preferences` at each Save -- before the debounced write had gone
   out -- and held the set as it stood before the save. A save on the page re-runs the panes
   showing that strategy through the store's `onChange`; one in another tab, through the channel.
+- **A save is announced once it is written.** A tab told of a save reads the set again and runs what
+  it reads, so the word waits for the server to confirm the PUT (`updatePreference`'s `written`):
+  until 2026-11-28 it went out at Save, half a second before the debounced write, and the other tab
+  ran the old version. A delete likewise; a write the server refuses is never announced.
 - **A span's tail is read again** whenever the data layer extends it forward: a span read up to now
   ends on a bar still forming, which a closed-bars read leaves out (`TailCache`).
 - **A lab rule offers no graph entries and no strategy entries**: the graph is the lab's own job,

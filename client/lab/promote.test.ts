@@ -23,11 +23,11 @@ function memory(initial: Record<string, unknown> = {}): StrategyPersistence & { 
       if (p.fail) throw new Error('unreadable')
       return structuredClone(data)
     },
-    save: (key: string, value: unknown) => {
-      data[key] = structuredClone(value)
-    },
-    remove: (key: string) => {
-      delete data[key]
+    update: (key: string, apply: (stored: unknown) => unknown, written: () => void) => {
+      const value = apply(structuredClone(data[key]))
+      if (value === undefined) delete data[key]
+      else data[key] = structuredClone(value)
+      written()
     }
   }
   return p

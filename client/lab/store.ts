@@ -11,13 +11,16 @@
 // SAVING IS EXPLICIT, as a workspace's is: the lab edits a draft and nothing reaches storage
 // until Save. What a wall pane or an alert reads is the SAVED strategy, so an experiment in the
 // lab changes nothing else until it is kept. A save is announced on a BroadcastChannel, so a
-// dashboard open in another tab of this browser redraws a pane showing that strategy at once.
+// dashboard open in another tab of this browser redraws a pane showing that strategy at once --
+// announced once it is WRITTEN, because that tab reads the set again on the word: told sooner (the
+// write waits out preferences.ts' debounce), it read the set as it was before the save and ran the
+// old version, until 2026-11-28.
 //
 // The whole /preferences document is one 64 KiB blob shared with every workspace and the
 // alerts (appstate.py MAX_PREFERENCES_BYTES), so the set is capped and a strategy's size checked.
 
 import { hasFeature } from '../capabilities'
-import { loadPreferences, preferencesLoaded, refreshPreferences, removePreference, savePreference } from '../preferences'
+import { loadPreferences, preferencesLoaded, refreshPreferences, updatePreference } from '../preferences'
 import { readStrategy, type Strategy } from './model'
 
 const INDEX_KEY = 'strategies'
@@ -33,21 +36,33 @@ const MAX_STRATEGY_BYTES = 12_000
 export interface StrategyPersistence {
   /** Every stored key under the prefix, and the index. `fresh` reads past any page cache. */
   load(fresh: boolean): Promise<Record<string, unknown>>
-  save(key: string, value: unknown): void
-  remove(key: string): void
+  /** Write `apply(stored)` under `key`, where `stored` is the key's value when the write goes out
+   * (again after a conflict) -- `undefined` removes the key -- then call `written`. */
+  update(key: string, apply: (stored: unknown) => unknown, written: () => void): void
 }
 
-function preferencesPersistence(): StrategyPersistence {
+/** What the store reads and writes /preferences through: preferences.ts, or a copy of it per tab
+ * (store.test.ts). */
+interface PreferencesAccess {
+  loadPreferences(): Promise<Record<string, unknown>>
+  refreshPreferences(): Promise<Record<string, unknown>>
+  preferencesLoaded(): boolean
+  updatePreference(key: string, apply: (stored: unknown) => unknown, written?: (stored: unknown) => void): void
+}
+
+const PREFERENCES: PreferencesAccess = { loadPreferences, refreshPreferences, preferencesLoaded, updatePreference }
+
+export function preferencesPersistence(prefs: PreferencesAccess = PREFERENCES): StrategyPersistence {
   return {
     load: async (fresh) => {
-      const data = fresh ? await refreshPreferences() : await loadPreferences()
+      const data = fresh ? await prefs.refreshPreferences() : await prefs.loadPreferences()
       // A failed read answers `{}`, which would read as "no strategies" -- and the next save
       // would write an index over the stored one.
-      if (!preferencesLoaded()) throw new Error('the preferences store could not be read')
+      if (!prefs.preferencesLoaded()) throw new Error('the preferences store could not be read')
       return data
     },
-    save: (key, value) => savePreference(key, value),
-    remove: (key) => removePreference(key)
+    // `written` once the server has confirmed the PUT carrying it; never for a write it refused.
+    update: (key, apply, written) => prefs.updatePreference(key, apply, written)
   }
 }
 
@@ -80,19 +95,27 @@ export function localPersistence(storage: () => Storage | null = () => window.lo
       }
       return out
     },
-    save: (key, value) => {
+    // Synchronous, and every tab of this browser shares the one storage: read, edit, write.
+    update: (key, apply, written) => {
+      const name = `${LOCAL_PREFIX}${key}`
       try {
-        storage()?.setItem(`${LOCAL_PREFIX}${key}`, JSON.stringify(value))
+        const s = storage()
+        if (!s) return
+        let stored: unknown
+        try {
+          const raw = s.getItem(name)
+          stored = raw ? JSON.parse(raw) : undefined
+        } catch {
+          // An unreadable entry reads as absent, as `load` reads it.
+        }
+        const next = apply(stored)
+        if (next === undefined) s.removeItem(name)
+        else s.setItem(name, JSON.stringify(next))
       } catch (err) {
         console.warn('[lab] could not save to localStorage', err)
+        return
       }
-    },
-    remove: (key) => {
-      try {
-        storage()?.removeItem(`${LOCAL_PREFIX}${key}`)
-      } catch {
-        // Nothing to do.
-      }
+      written()
     }
   }
 }
@@ -172,9 +195,7 @@ export class StrategyStore {
     if (bytes > MAX_STRATEGY_BYTES) throw new Error(`this strategy is ${(bytes / 1000).toFixed(1)} kB, over the ${MAX_STRATEGY_BYTES / 1000} kB a saved one may be`)
     this.rows.set(saved.id, saved)
     if (!this.order.includes(saved.id)) this.order.push(saved.id)
-    this.persistence.save(`${DOC_PREFIX}${saved.id}`, saved)
-    this.persistence.save(INDEX_KEY, { version: INDEX_VERSION, order: this.order })
-    this.announce({ kind: 'saved', id: saved.id })
+    this.write({ kind: 'saved', id: saved.id }, saved)
     this.emit(saved.id)
     return saved
   }
@@ -183,9 +204,7 @@ export class StrategyStore {
     if (this.loadError) throw new Error(this.loadError)
     if (!this.rows.delete(id)) return
     this.order = this.order.filter((o) => o !== id)
-    this.persistence.remove(`${DOC_PREFIX}${id}`)
-    this.persistence.save(INDEX_KEY, { version: INDEX_VERSION, order: this.order })
-    this.announce({ kind: 'removed', id })
+    this.write({ kind: 'removed', id }, undefined)
     this.emit(id)
   }
 
@@ -214,6 +233,20 @@ export class StrategyStore {
     this.channel?.close()
     this.channel = null
     this.listeners.clear()
+  }
+
+  /** Write a strategy's key (`value`, or gone) and the index, and tell the other tabs once BOTH
+   * are written: they read the set on the word. preferences.ts sends the two in one PUT, and tells
+   * each key's `written` in turn. A write it refuses is never announced. */
+  private write(message: SavedMessage, value: Strategy | undefined): void {
+    const index = { version: INDEX_VERSION, order: [...this.order] }
+    let waiting = 2
+    const written = (): void => {
+      waiting -= 1
+      if (waiting === 0) this.announce(message)
+    }
+    this.persistence.update(`${DOC_PREFIX}${message.id}`, () => value, written)
+    this.persistence.update(INDEX_KEY, () => index, written)
   }
 
   private announce(message: SavedMessage): void {
