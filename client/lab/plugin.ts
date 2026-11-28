@@ -27,6 +27,11 @@ import { instrumentKey } from '../instrumentkey'
 //
 // One store per strategy and instrument, shared by every pane showing them whatever its
 // timeframe -- a run does not depend on the chart's interval; only where its nodes are drawn does.
+//
+// The plugin is built per MOUNT of the wall (client/index.ts), while the saved strategies it reads
+// are the page's (`sharedStrategyStore`), so what it subscribes to on them goes with the mount
+// (`dispose`): until 2026-11-28 nothing unsubscribed, and after N workspace switches one save in
+// another tab read the set N times over.
 
 interface LabPaneConfig extends ShowOptions {
   /** The saved strategy's id; '' for the most recently saved. */
@@ -94,6 +99,11 @@ export function createLabPlugin(options: LabPluginOptions = {}): IndicatorPlugin
   const now = options.now ?? (() => Date.now())
   /** Who to tell when a strategy is saved, here or in another tab, by strategy id. */
   const watchers = new Map<string, Set<() => void>>()
+  /** The releases of this mount's listeners on the store. */
+  const listening: Array<() => void> = []
+  const release = (): void => {
+    for (const off of listening.splice(0)) off()
+  }
 
   const rerun = (id: string): void => {
     for (const notify of watchers.get(id) ?? []) notify()
@@ -148,15 +158,19 @@ export function createLabPlugin(options: LabPluginOptions = {}): IndicatorPlugin
     async register(): Promise<IndicatorGroup[]> {
       registerLabTemplate()
       strategies = await (options.store ?? sharedStrategyStore)()
-      strategies.onRemoteChange(async (message) => {
-        await strategies?.load(true)
-        rerun(message.id)
-      })
-      // A save on this page is in the store already: no channel brings it (a store never hears
-      // its own), so it is taken here.
-      strategies.onChange((id) => {
-        if (id !== null) rerun(id)
-      })
+      // One set of listeners per plugin, should it be registered again.
+      release()
+      listening.push(
+        strategies.onRemoteChange(async (message) => {
+          await strategies?.load(true)
+          rerun(message.id)
+        }),
+        // A save on this page is in the store already: no channel brings it (a store never hears
+        // its own), so it is taken here.
+        strategies.onChange((id) => {
+          if (id !== null) rerun(id)
+        })
+      )
       return [
         {
           label: 'Strategy Lab · price pane',
@@ -171,6 +185,7 @@ export function createLabPlugin(options: LabPluginOptions = {}): IndicatorPlugin
         }
       ]
     },
+    dispose: release,
     matches: (name) => name === LAB_TEMPLATE,
     bind(ctx: BindContext): BindingSpec | null {
       const pane = ctx.config as LabPaneConfig

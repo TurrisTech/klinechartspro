@@ -25,7 +25,7 @@ import type { Range } from '../paging'
 // released, and a store is dropped when no binding on the wall reads it any more.
 //
 // Built per MOUNT, not once per page: it holds per-pane state keyed by pane id, and
-// `sync([])` at teardown is the only signal it gets.
+// `teardown` -- `sync([])`, then each plugin's `dispose` -- is the only signal it gets.
 //
 // One thing it does that is not coverage: on a bar replay's word, it has the server compute
 // ahead what the sources will read at the replay's next landing (`warmAhead`) -- only for the
@@ -138,8 +138,11 @@ export async function createPluginHost(options: CreateHostOptions): Promise<Plug
 
   const plugins: IndicatorPlugin[] = []
   const groups: IndicatorGroup[] = []
+  /** Every plugin asked to register, whether or not it did: what `teardown` disposes. */
+  const asked: IndicatorPlugin[] = []
   for (const plugin of options.plugins) {
     if (plugin.feature !== null && !facilities.hasFeature(plugin.feature)) continue
+    asked.push(plugin)
     try {
       groups.push(...(await plugin.register(facilities)))
       plugins.push(plugin)
@@ -747,6 +750,14 @@ export async function createPluginHost(options: CreateHostOptions): Promise<Plug
     teardown(): void {
       host.sync([])
       settings.close()
+      for (const plugin of asked.splice(0)) {
+        try {
+          plugin.dispose?.()
+        } catch (err) {
+          // One plugin's release failing must not keep the others' in place.
+          console.error(`[plugins] ${plugin.id} failed to dispose`, err)
+        }
+      }
     }
   }
   return host

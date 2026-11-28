@@ -225,6 +225,10 @@ The user chose all of these when asked what the lab lacked:
   list: until 2026-11-28 the later of two tabs saving new strategies dropped the other's from it.
   A save or delete not yet written is laid over every read of the set, so a read inside the
   debounce (another tab's word) no longer drops this page's new strategy from its list.
+- **The overlay's listeners go with the wall.** The wall builds its plugins at every mount (each
+  workspace switch) while the store is the page's, so `plugin.ts` releases its two listeners on it
+  in `dispose`, which the host's `teardown` calls: until 2026-11-28 nothing did, and after N
+  switches one save in another tab read the set N times over.
 - **A span's tail is read again** whenever the data layer extends it forward: a span read up to now
   ends on a bar still forming, which a closed-bars read leaves out (`TailCache`).
 - **A lab rule offers no graph entries and no strategy entries**: the graph is the lab's own job,

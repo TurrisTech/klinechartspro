@@ -80,6 +80,50 @@ describe('createPluginHost', () => {
     expect(host.plugins.map((p) => p.id)).toEqual(['pts'])
   })
 
+  // A plugin is built per mount, while what it may listen to (a store the page keeps) outlives the
+  // mount: `teardown` is where it lets go.
+  test('teardown disposes every plugin it asked to register, once their panes are released', async () => {
+    const events: string[] = []
+    const f = facilities()
+    f.hasFeature = (feature) => feature !== 'krev'
+    const unsubscribing: SourceSpec<Point>['subscribe'] = () => () => events.push('pane released')
+    const { plugin: bound } = pointsPlugin([{ date: 1, v: 1 }], { subscribe: unsubscribing })
+    const plugin = (id: string, over: Partial<IndicatorPlugin>): IndicatorPlugin => ({
+      id,
+      feature: null,
+      register: () => [],
+      matches: () => false,
+      bind: () => null,
+      dispose: () => events.push(`dispose ${id}`),
+      ...over
+    })
+    const host = await createPluginHost({
+      plugins: [
+        { ...bound, dispose: () => events.push('dispose pts') },
+        plugin('failed', {
+          register: () => {
+            throw new Error('no catalogue')
+          }
+        }),
+        plugin('off', { feature: 'krev' }),
+        plugin('plain', { dispose: undefined })
+      ],
+      facilities: f
+    })
+    const fc = fakeChart()
+    fc.data = [{ timestamp: 1 }]
+    fc.indicators = [fakeIndicator('PTS', 'i1')]
+    host.sync([fakePane('p1', fc.chart)])
+    await flush()
+
+    host.teardown()
+    // The panes first; then every plugin asked to register -- one whose register failed too, as it
+    // may have taken hold of something first -- but none whose feature is off.
+    expect(events).toEqual(['pane released', 'dispose pts', 'dispose failed'])
+    host.teardown()
+    expect(events).toHaveLength(3)
+  })
+
   test('binds a claimed indicator, fetches the chart range in pages, and applies extendData', async () => {
     const data = [1, 2, 3, 4, 5].map((d) => ({ date: d, v: d * 10 }))
     const { plugin, fetches } = pointsPlugin(data)
