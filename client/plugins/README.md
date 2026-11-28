@@ -44,9 +44,17 @@ const plugin: IndicatorPlugin = {
     // optional: extendData(state), overrides, yAxisGap, attach()
   }),
   // optional: paneConfigs (settings per pane, below), validateParams,
-  //           follows(indicator, indicators) -- what else on the chart a binding is made from
+  //           follows(indicator, indicators) -- what else on the chart a binding is made from,
+  //           dispose() -- release what register took hold of (below)
 }
 ```
+
+**`dispose`** releases what `register` took hold of beyond the panes: a listener on something the
+page keeps. Plugins and their host are built per MOUNT (`client/index.ts` `mountWall`, again at
+every workspace switch) while what the page keeps outlives them, so a listener left behind is one
+more per switch. The host's `teardown` calls it once the panes are released, for every plugin it
+asked to register. Until 2026-11-28 there was no such call, and the Lab's "Saved strategy" overlay
+read the saved set again once per mount so far on every save made in another tab.
 
 **When a source's data is incomplete or failed to load, the legend says so** (user, 2026-11-26).
 The host puts `problem` in every plugin indicator's `extendData`, after the plugin's own keys:

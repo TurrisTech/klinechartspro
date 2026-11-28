@@ -244,6 +244,12 @@ export interface IndicatorPlugin {
   /** Register klinecharts templates and return the picker groups. Called once per mount,
    * only when `feature` is advertised. */
   register(facilities: PluginFacilities): Promise<IndicatorGroup[]> | IndicatorGroup[]
+  /** Release what `register` took hold of beyond the panes: a listener on something the page
+   * keeps, say (the Lab's on the page's store of saved strategies). A plugin is built per mount
+   * (client/index.ts `mountWall`) while what the page keeps outlives every mount, so a listener
+   * left behind is one more per workspace switch. Called by the host's `teardown`, once the panes
+   * are released, for every plugin it asked to register. */
+  dispose?(): void
   matches(templateName: string): boolean
   bind(ctx: BindContext): BindingSpec | null
   /** Settings kept per wall pane (paneconfig.ts). The host owns everything that follows from

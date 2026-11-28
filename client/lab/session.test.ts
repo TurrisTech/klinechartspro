@@ -34,7 +34,8 @@ function strategy(name: string, now = NOW): Strategy {
 /** A session over a store holding `saved`, and what its persistence was asked to write. */
 async function setup(saved: Strategy[] = [], opening: LabOpening = { requested: null, remembered: null }) {
   const writes: string[] = []
-  const store = new StrategyStore({ load: async () => ({}), save: (key) => writes.push(`save ${key}`), remove: (key) => writes.push(`remove ${key}`) })
+  // A write that stores nothing removes its key.
+  const store = new StrategyStore({ load: async () => ({}), update: (key, apply) => writes.push(`${apply(undefined) === undefined ? 'remove' : 'save'} ${key}`) })
   stores.push(store)
   await store.load()
   for (const s of saved) store.save(s, NOW - D)

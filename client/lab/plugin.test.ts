@@ -50,7 +50,7 @@ function pane(chart: Chart): ChartProPane {
 }
 
 test('a pane carrying LAB:strategy runs the latest saved strategy over its span', async () => {
-  const store = new StrategyStore({ load: async () => ({}), save: () => {}, remove: () => {} })
+  const store = new StrategyStore({ load: async () => ({}), update: () => {} })
   await store.load()
   const strategy = rank85Strategy(NOW)
   strategy.name = 'Rank 85, 1h + 4h roots'
@@ -89,7 +89,7 @@ test('a pane carrying LAB:strategy runs the latest saved strategy over its span'
 }, 40_000)
 
 test('with nothing saved, the legend says where to make one', async () => {
-  const store = new StrategyStore({ load: async () => ({}), save: () => {}, remove: () => {} })
+  const store = new StrategyStore({ load: async () => ({}), update: () => {} })
   await store.load()
   const host = await createPluginHost({ plugins: [createLabPlugin({ store: async () => store, data: new FakeData() })], facilities: fakeFacilities() })
   hosts.push(host)
@@ -122,11 +122,11 @@ function storedSet() {
       reads.push(reader)
       return structuredClone(kept)
     },
-    save: (key, value) => {
-      kept[key] = structuredClone(value)
-    },
-    remove: (key) => {
-      delete kept[key]
+    update: (key, apply, written) => {
+      const value = apply(structuredClone(kept[key]))
+      if (value === undefined) delete kept[key]
+      else kept[key] = structuredClone(value)
+      written()
     }
   })
   return { persistence, reads }
@@ -254,4 +254,43 @@ describe('the Lab page holds one store', () => {
     expect(legend()).toMatch(/^Strategy · After · \d+ entries$/)
     expect(publishedRun(runKey)?.strategy.name).toBe('After')
   }, 40_000)
+})
+
+// THE WALL IS BUILT PER MOUNT. Every workspace switch tears the wall down and builds it again --
+// its plugins and their host with it (client/index.ts `mountWall`) -- while the store they read is
+// the page's (`sharedStrategyStore`). Until 2026-11-28 the plugin subscribed to that store at every
+// mount and nothing unsubscribed, so after N switches one save in another tab read the saved set N
+// times over.
+describe('a wall mounted again', () => {
+  test('a save in another tab is read once, however often the wall was mounted before', async () => {
+    let reloads = 0
+    const store = new StrategyStore({
+      load: async (fresh) => {
+        if (fresh) reloads++
+        return {}
+      },
+      update: () => {}
+    })
+    stores.push(store)
+    await store.load()
+    const mount = () => createPluginHost({ plugins: [createLabPlugin({ store: async () => store, data: new FakeData() })], facilities: fakeFacilities() })
+    for (let i = 0; i < 3; i++) (await mount()).teardown()
+    const live = await mount()
+
+    // What another tab's store says on a save (store.ts announces on this channel).
+    const otherTab = new BroadcastChannel('wd-strategy-lab')
+    try {
+      otherTab.postMessage({ kind: 'saved', id: 'st-elsewhere' })
+      await delivered()
+      expect(reloads).toBe(1)
+
+      // And a wall torn down hears nothing at all.
+      live.teardown()
+      otherTab.postMessage({ kind: 'saved', id: 'st-elsewhere' })
+      await delivered()
+      expect(reloads).toBe(1)
+    } finally {
+      otherTab.close()
+    }
+  })
 })
