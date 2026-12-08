@@ -39,7 +39,7 @@ import { levelRefusal } from './levels'
 import { closeFraction, reverseTrade } from './manage'
 import { type CardAction, h, moveText, OrderCard } from './ordercard'
 import { setTradePrefs, tradePrefs } from './prefs'
-import type { TradingSession } from './session'
+import { movingRefusal, type TradingSession } from './session'
 import { Arming } from '../ui/arming'
 import { symbolKey } from '../instrumentkey'
 
@@ -129,6 +129,9 @@ interface DragState {
 }
 
 type LabelAction = 'stop' | 'target' | 'remove' | 'place' | 'confirm' | 'cancel'
+
+/** The card's actions that send something to the account: none is taken while the replay moves. */
+const SENDS: ReadonlySet<CardAction['kind']> = new Set(['close', 'reverse', 'cancel', 'cancelOrders', 'flatten', 'draftPlace', 'amendConfirm'])
 
 class LineLabel {
   readonly element: HTMLElement
@@ -393,6 +396,13 @@ export class OnChartLayer {
       return
     }
 
+    const moving = movingRefusal(this.host.session)
+    // A Confirm armed before the replay moved is not a Confirm of what it stops at. The disarm
+    // redraws, so this one is done.
+    if (moving !== null && this.arming.key !== null) {
+      this.arming.disarm()
+      return
+    }
     const ctx = this.pricing(snapshot)
     const { trades, orders } = workingFor(snapshot, key)
     this.draft = draftFor(this.host.draft?.draft() ?? null, key)
@@ -442,7 +452,8 @@ export class OnChartLayer {
       risks: Object.fromEntries([...trades, ...orders].map((r) => [r.id, initialRisk(r, snapshot.orders)])),
       draft: this.draft,
       amendment: this.host.amendment(),
-      confirm: this.describeAmendment(snapshot, ctx, key)
+      confirm: this.describeAmendment(snapshot, ctx, key),
+      moving
     })
     this.schedule()
   }
@@ -493,6 +504,11 @@ export class OnChartLayer {
     label.addTarget.hidden = true
     label.place.hidden = true
     label.remove.classList.remove('is-armed')
+    // Closing a trade, cancelling an order and placing the draft wait while the replay moves; a
+    // draft's ×, or a stop's, only proposes, and stays open.
+    const moving = movingRefusal(this.host.session)
+    label.remove.disabled = false
+    label.remove.title = ''
     el.classList.toggle('is-draft', line.owner === 'draft')
     const draft = line.owner === 'draft' ? this.draft : null
 
@@ -510,7 +526,8 @@ export class OnChartLayer {
       label.addTarget.hidden = draft.target !== null
       const armed = this.arming.key === armKey.place
       label.place.hidden = false
-      label.place.disabled = draft.problem !== null
+      label.place.disabled = draft.problem !== null || moving !== null
+      label.place.title = moving ?? ''
       label.place.textContent = armed ? 'Confirm' : 'Place'
       label.place.classList.toggle('is-armed', armed)
       label.place.setAttribute('aria-label', armed ? 'Confirm placing this order' : 'Place this order')
@@ -538,6 +555,8 @@ export class OnChartLayer {
       label.remove.textContent = armed ? 'Close?' : '×'
       label.remove.classList.toggle('is-armed', armed)
       label.remove.setAttribute('aria-label', armed ? 'Confirm closing this trade' : 'Close this trade')
+      label.remove.disabled = moving !== null
+      label.remove.title = moving ?? ''
       title = `Entry ${formatPrice(trade.entryPrice, precision)}. Click to select.`
     } else if (line.role === 'order' && order) {
       const probe = { ...order, price }
@@ -551,6 +570,8 @@ export class OnChartLayer {
       label.remove.textContent = armed ? 'Cancel?' : '×'
       label.remove.classList.toggle('is-armed', armed)
       label.remove.setAttribute('aria-label', armed ? 'Confirm cancelling this order' : 'Cancel this order')
+      label.remove.disabled = moving !== null
+      label.remove.title = moving ?? ''
       title = `${formatPrice(price, precision)} — drag to move the order`
     } else if ((line.role === 'stop' || line.role === 'target') && (trade || order)) {
       const side = line.side
@@ -599,7 +620,8 @@ export class OnChartLayer {
       label.place.hidden = true
       label.remove.hidden = true
       const sending = this.host.sending()
-      label.confirm.disabled = sending
+      label.confirm.disabled = sending || moving !== null
+      label.confirm.title = moving ?? ''
       label.confirm.textContent = sending ? '…' : 'Confirm'
       if (amendment.price === null) {
         label.move.textContent = 'remove?'
@@ -627,7 +649,7 @@ export class OnChartLayer {
     const info = this.host.instrumentFor(key)
     const words = describeAmendment(a, real, info)
     if (!words) return null
-    return { ...words, refusal: amendmentRefusal(a, snapshot, info), sending: this.host.sending() }
+    return { ...words, refusal: movingRefusal(this.host.session) ?? amendmentRefusal(a, snapshot, info), sending: this.host.sending() }
   }
 
   flash(text: string, tone: 'up' | 'down' | 'info'): void {
@@ -693,6 +715,12 @@ export class OnChartLayer {
   private perform(action: CardAction): void {
     const session = this.host.session
     const snapshot = this.snapshot
+    // Their buttons are disabled while the replay moves; this is for whatever reaches here anyway.
+    const moving = SENDS.has(action.kind) ? movingRefusal(session) : null
+    if (moving !== null) {
+      this.showError(moving)
+      return
+    }
     switch (action.kind) {
       case 'toggle':
         this.host.setCollapsed(this.compact, !this.host.isCollapsed(this.compact))

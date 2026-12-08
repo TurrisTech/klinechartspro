@@ -108,6 +108,9 @@ export interface SimSnapshot {
   orders: SimOrder[]
   trades: SimTrade[]
   symbols: string[]
+  /** Paper (server 0.64.0): the pairs watched only so a cross's P&L converts to the account currency
+   * (GBPUSD for EURGBP). Their quotes are in `quotes`; they are not instruments the user touched. */
+  rateSymbols?: string[]
   /** A replay session's client-owned state document (`PUT /sim/sessions/{id}/state`). */
   state?: unknown
 }

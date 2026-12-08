@@ -14,7 +14,7 @@ import { pricingContext, tradeFigures } from './metrics'
 import { type PerfContext, PerformanceView } from './perfview'
 import { setTradePrefs, subscribeTradePrefs, tradePrefs } from './prefs'
 import { closedPositions } from './stats'
-import type { TradingSession } from './session'
+import { movingRefusal, type TradingSession } from './session'
 import { formatInstant } from '../time/format'
 import { tickerOf } from '../instrumentkey'
 
@@ -184,6 +184,12 @@ export class TradingPanel {
   }
 
   private render(): void {
+    // A Confirm armed before the replay moved is not a Confirm of what it stops at. The disarm
+    // redraws, so this one is done.
+    if (movingRefusal(this.session) !== null && this.arming.key !== null) {
+      this.arming.disarm()
+      return
+    }
     const s = this.session.snapshot
     if (!this.session.ready) {
       this.accountStrip.innerHTML = ''
@@ -243,7 +249,9 @@ export class TradingPanel {
     const info = position ? this.ctx.instrumentFor(position.symbol) : null
     const words = a && info ? describeAmendment(a, s, info) : null
     this.confirmBar.update(
-      a && info && words ? { ...words, refusal: amendmentRefusal(a, s, info), sending: this.ctx.amendments.sending() } : null
+      a && info && words
+        ? { ...words, refusal: movingRefusal(this.session) ?? amendmentRefusal(a, s, info), sending: this.ctx.amendments.sending() }
+        : null
     )
   }
 
@@ -304,6 +312,11 @@ export class TradingPanel {
     flatten.title = 'Close every trade and cancel every order, on every instrument'
     if (s.trades.every((t) => t.closedAt !== null) && s.orders.every((o) => o.status !== 'pending')) {
       flatten.disabled = true
+    }
+    const moving = movingRefusal(this.session)
+    if (moving !== null) {
+      flatten.disabled = true
+      flatten.title = moving
     }
     this.accountStrip.append(newOrder, flatten)
   }
@@ -445,6 +458,11 @@ export class TradingPanel {
       void send().catch((err) => this.reportError(err))
     }, armed ? ['danger', 'armed'] : [])
     b.classList.add('wd-trade-close')
+    const moving = movingRefusal(this.session)
+    if (moving !== null) {
+      b.disabled = true
+      b.title = moving
+    }
     return b
   }
 

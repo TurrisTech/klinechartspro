@@ -3,12 +3,12 @@ import { createDockableWindow, type DockableWindow, type Point } from '../chrome
 import { Arming } from '../ui/arming'
 import { amendmentRefusal, describeAmendment } from './amend'
 import type { InstrumentInfo } from './instrument'
-import { armKey, CONFIRM_MS, ConfirmBar, type ConfirmView, FigureList, h, kbtn, type TradeAction, TradeActions } from './kit'
+import { allow, armKey, CONFIRM_MS, ConfirmBar, type ConfirmView, FigureList, h, kbtn, type TradeAction, TradeActions } from './kit'
 import { closeFraction, reverseTrade, tradeActionsView } from './manage'
 import { pricingContext } from './metrics'
 import type { PanelAmendments } from './panel'
 import { tradePrefs } from './prefs'
-import type { TradingSession } from './session'
+import { movingRefusal, type TradingSession } from './session'
 import { findInspected, type Inspected, positionStats } from './stats'
 import { tickerOf } from '../instrumentkey'
 
@@ -61,6 +61,8 @@ export class PositionInspector {
   private readonly closedActions: HTMLElement
   private readonly showClosed: HTMLButtonElement
   private readonly errorNode: HTMLElement
+  /** What an action did, when it says ("Reversed: short 10K"). */
+  private readonly noticeNode: HTMLElement
   private readonly arming: Arming
   private id: string | null = null
   private open = false
@@ -100,7 +102,19 @@ export class PositionInspector {
     this.errorNode = h('div', 'wd-tk-problem is-error')
     this.errorNode.setAttribute('role', 'alert')
     this.errorNode.hidden = true
-    this.win.body.append(this.headline, this.confirmBar.element, this.figures.element, this.tradeActions.element, this.orderActions, this.closedActions, this.errorNode)
+    this.noticeNode = h('div', 'wd-pos-notice')
+    this.noticeNode.setAttribute('role', 'status')
+    this.noticeNode.hidden = true
+    this.win.body.append(
+      this.headline,
+      this.confirmBar.element,
+      this.figures.element,
+      this.tradeActions.element,
+      this.orderActions,
+      this.closedActions,
+      this.errorNode,
+      this.noticeNode
+    )
 
     // Where the click that opens it happened. Captured on the window, before the chart layer stops
     // the event reaching anything else.
@@ -124,6 +138,7 @@ export class PositionInspector {
     this.id = id
     if (switching) this.arming.disarm()
     this.errorNode.hidden = true
+    this.noticeNode.hidden = true
     const click = this.lastClick && performance.now() - this.lastClick.at < CLICK_MS ? this.lastClick.point : null
     this.render()
     if (!this.id) return
@@ -172,6 +187,13 @@ export class PositionInspector {
 
   render(): void {
     if (!this.open && this.id === null) return
+    const moving = movingRefusal(this.ctx.session)
+    // A Confirm armed before the replay moved is not a Confirm of what it stops at. The disarm
+    // redraws, so this one is done.
+    if (moving !== null && this.arming.key !== null) {
+      this.arming.disarm()
+      return
+    }
     const item = this.item()
     if (!item) {
       // Cancelled, or gone with the session: nothing left to show.
@@ -195,11 +217,12 @@ export class PositionInspector {
     const ctx = pricingContext(key, info, snapshot.account, snapshot.quotes[key], snapshot.quotes)
     const armed = this.arming.key
     this.tradeActions.element.hidden = stats.kind !== 'trade'
-    if (stats.kind === 'trade' && item.kind === 'trade') this.tradeActions.update(tradeActionsView(item.trade, ctx, armed))
+    if (stats.kind === 'trade' && item.kind === 'trade') this.tradeActions.update(tradeActionsView(item.trade, ctx, armed, moving))
     this.orderActions.hidden = stats.kind !== 'order'
     const cancelArmed = item.kind === 'order' && armed === armKey.cancel(item.order.id)
     this.cancel.textContent = cancelArmed ? 'Confirm cancel' : 'Cancel order'
     this.cancel.classList.toggle('is-armed', cancelArmed)
+    allow(this.cancel, moving, '')
     this.closedActions.hidden = stats.kind !== 'closed'
     const onScreen = this.ctx.showsInstrument(key)
     this.showClosed.disabled = !onScreen
@@ -215,7 +238,7 @@ export class PositionInspector {
     const snapshot = this.ctx.session.snapshot
     const words = describeAmendment(a, snapshot, info)
     if (!words) return null
-    return { ...words, refusal: amendmentRefusal(a, snapshot, info), sending: this.ctx.amendments.sending() }
+    return { ...words, refusal: movingRefusal(this.ctx.session) ?? amendmentRefusal(a, snapshot, info), sending: this.ctx.amendments.sending() }
   }
 
   private act(action: TradeAction | { kind: 'cancel' }): void {
@@ -224,6 +247,12 @@ export class PositionInspector {
     const session = this.ctx.session
     const oneClick = tradePrefs().oneClick
     this.errorNode.hidden = true
+    this.noticeNode.hidden = true
+    const moving = movingRefusal(session)
+    if (moving !== null) {
+      this.showError(moving)
+      return
+    }
     if (item.kind === 'order') {
       if (action.kind !== 'cancel' || !this.arming.press(armKey.cancel(item.order.id), oneClick)) return
       session.cancelOrder(item.order.id).catch((err) => this.showError(err))
@@ -239,11 +268,22 @@ export class PositionInspector {
     }
     if (action.kind === 'reverse') {
       if (!this.arming.press(armKey.reverse(trade.id), oneClick)) return
-      reverseTrade(session, trade, ctx).catch((err) => this.showError(err))
+      reverseTrade(session, trade, ctx)
+        // Null: a close or a reverse of it was already on its way, and nothing was sent.
+        .then((text) => text && this.showNotice(text))
+        .catch((err) => this.showError(err))
       return
     }
     if (action.kind !== 'close' || !this.arming.press(armKey.close(trade.id, action.fraction), oneClick)) return
     closeFraction(session, trade, action.fraction, ctx).catch((err) => this.showError(err))
+  }
+
+  /** What an action did, under the actions: the reverse's "Reversed: short 10K", and whether a
+   * level could not be carried across. It stays until the next action or another position. */
+  private showNotice(text: string): void {
+    this.noticeNode.textContent = text
+    this.noticeNode.hidden = false
+    this.win.reflow()
   }
 
   private showError(err: unknown): void {

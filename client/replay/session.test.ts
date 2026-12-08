@@ -972,6 +972,141 @@ describe('reporting how far a walk has got', () => {
   })
 })
 
+// A CROSS IN A USD ACCOUNT: the walked pair cannot convert its own P&L, so the session reads the
+// joining pair's stored bars beside it (quotes.ts). Every synthetic pair's bid rises a pip a minute
+// from its `px0`, with the ask two pips above it: the mid at the close of minute i's bar is
+// px0 + (i + 1) * 0.0001.
+describe('a cross converts its P&L by the joining pair, read with nothing from later', () => {
+  const start = ny('2024-03-04 09:00')
+  const minute = (i: number) => start + i * M
+  const mid = (px0: number, i: number) => px0 + (i + 1) * 0.0001
+
+  function cross(opts: { symbol?: string; px0?: number; pairs?: Record<string, number>; base?: string; stored?: string[]; engine?: Engine } = {}) {
+    const symbol = opts.symbol ?? 'oanda:EURGBP'
+    const sources = new Map<string, SyntheticSource>([[symbol, new SyntheticSource(start, 8 * 60, opts.px0 ?? 0.85)]])
+    for (const [key, px0] of Object.entries(opts.pairs ?? { 'oanda:GBPUSD': 1.25 })) sources.set(key, new SyntheticSource(start, 8 * 60, px0))
+    const asked: Array<{ symbol: string; interval: string }> = []
+    const barSource: BarSource = {
+      fetch: async (sym, interval, from, to) => {
+        asked.push({ symbol: sym, interval })
+        return (await sources.get(sym)?.fetch(sym, interval, from, to)) ?? []
+      }
+    }
+    const session = new ReplayTradingSession({
+      id: 's1',
+      name: 'Replay',
+      createdAt: 0,
+      vendor: 'oanda',
+      grid: FX_GRID,
+      symbol,
+      cursor: start,
+      startedAt: start,
+      base: opts.base ?? '1h',
+      advance: { interval: '1h', multiple: 1 },
+      pauseOnFill: false,
+      storedIntervals: opts.stored ?? ['1m', '1h', '1D'],
+      engine: opts.engine ?? new Engine(10_000, 'USD'),
+      barSource,
+      dataEnd: () => start + 8 * H,
+      save: async () => {},
+      onAdvanced: () => {}
+    })
+    session.setIntervalsInUse(['1h'])
+    const of = (sym: string) => asked.filter((a) => a.symbol === sym)
+    return { session, symbol, of }
+  }
+
+  test('a step lands the joining pair beside the cross -- its last base bar closed by the cursor -- so the ticket can size by risk', async () => {
+    const { pricingContext, quoteToAccountRate } = await import('../trading/metrics')
+    const { session, symbol } = cross()
+    await session.step()
+    expect(session.cursor).toBe(start + H)
+    const gbpusd = session.snapshot.quotes['oanda:GBPUSD']
+    // The 09:00 hour of GBPUSD, closed at 10:00: its bid and ask closes.
+    expect(gbpusd.time).toBe(start + H)
+    expect(gbpusd.bid).toBeCloseTo(1.25 + 59 * 0.0001, 9)
+    expect(gbpusd.ask).toBeCloseTo(1.25 + 59 * 0.0001 + 0.0002, 9)
+    const info = { precision: 5, pipSize: 0.0001, assetClass: 'forex', marginRate: 0.0333, unitsPrecision: 0, timezone: 'America/New_York' }
+    const s = session.snapshot
+    expect(quoteToAccountRate(pricingContext(symbol, info, s.account, s.quotes[symbol], s.quotes))).toBeCloseTo(mid(1.25, 59), 9)
+  })
+
+  test('a trade closed on a walked bar is booked at the joining pair\'s last bar to have closed by that bar\'s open', async () => {
+    const { session, of } = cross({ base: '1m', stored: ['1m', '1h'] })
+    await session.step()
+    await session.placeOrder({ symbol: 'oanda:EURGBP', side: 'buy', type: 'market', units: 10_000 })
+    // Just under minute 200's bid high: hit on the 12:20 bar, at the target's price.
+    await session.modifyTrade(session.snapshot.trades[0].id, { takeProfit: 0.85 + 200 * 0.0001 + 0.00005 - 0.000001 })
+    const r = await session.nextAlert()
+    expect(r?.reason).toBe('fill')
+    const trade = session.snapshot.trades[0]
+    expect(trade.closeReason).toBe('take_profit')
+    expect(trade.closedAt).toBe(minute(200))
+    // GBPUSD's 12:19 minute, which closed at 12:20 -- not the 12:20 minute, which closes after the
+    // trade did. Booked at it, in dollars.
+    expect(trade.closeRate).toBeCloseTo(mid(1.25, 199), 12)
+    expect(session.snapshot.account.balance).toBeCloseTo(10_000 + (trade.realizedPnl as number) * mid(1.25, 199), 6)
+    // Where it landed, the pair's minute that closed there: what equity is worked out at now.
+    expect(session.snapshot.quotes['oanda:GBPUSD'].time).toBe(minute(201))
+    // Read a page at a time as the walk read EURGBP, not a request a bar.
+    expect(of('oanda:GBPUSD').length).toBeLessThan(10)
+  })
+
+  test('where the store has no QUOTE+ACCOUNT pair, ACCOUNT+QUOTE: EURJPY in dollars by USDJPY', async () => {
+    const { session, of } = cross({ symbol: 'oanda:EURJPY', px0: 160, pairs: { 'oanda:USDJPY': 150 } })
+    await session.step()
+    await session.placeOrder({ symbol: 'oanda:EURJPY', side: 'buy', type: 'market', units: 1000 })
+    await session.closeTrade(session.snapshot.trades[0].id)
+    expect(session.snapshot.trades[0].closeRate).toBeCloseTo(1 / mid(150, 59), 12)
+    // JPYUSD was asked about once, found missing, and never again.
+    expect(of('oanda:JPYUSD').length).toBeGreaterThan(0)
+    const missing = of('oanda:JPYUSD').length
+    await session.step()
+    expect(of('oanda:JPYUSD').length).toBe(missing)
+    expect(Object.keys(session.snapshot.quotes).sort()).toEqual(['oanda:EURJPY', 'oanda:USDJPY'])
+  })
+
+  test('a pair the store does not have leaves the rate absent, as before: booked unconverted', async () => {
+    const { session } = cross({ pairs: {} })
+    await session.step()
+    await session.placeOrder({ symbol: 'oanda:EURGBP', side: 'buy', type: 'market', units: 1000 })
+    await session.closeTrade(session.snapshot.trades[0].id)
+    expect(session.snapshot.trades[0].closeRate).toBeNull()
+    expect(Object.keys(session.snapshot.quotes)).toEqual(['oanda:EURGBP'])
+  })
+
+  test('a replay reopened from a blob without the rate gets it where its cursor is', async () => {
+    const engine = Engine.fromState({
+      initialBalance: 10_000,
+      currency: 'USD',
+      balance: 10_000,
+      clock: start + H,
+      nextId: 1,
+      quotes: { 'oanda:EURGBP': { symbol: 'oanda:EURGBP', time: start + H, bid: 0.8559, ask: 0.8561 } },
+      orders: [],
+      trades: []
+    })
+    const { session } = cross({ engine })
+    // Opened at its cursor (as a mount does after reading the blob).
+    ;(session as unknown as { cursor: number }).cursor = start + H
+    let told = 0
+    session.subscribe(() => told++)
+    await session.primeQuote()
+    expect(session.snapshot.quotes['oanda:GBPUSD']?.time).toBe(start + H)
+    expect(told).toBe(1)
+  })
+
+  test('an instrument that converts by itself reads no other pair', async () => {
+    const { session, of } = cross({ symbol: 'oanda:EURUSD', px0: 1.1, pairs: { 'oanda:GBPUSD': 1.25 } })
+    await session.step()
+    await session.placeOrder({ symbol: 'oanda:EURUSD', side: 'buy', type: 'market', units: 1000 })
+    await session.modifyTrade(session.snapshot.trades[0].id, { stopLoss: 1.05 })
+    await session.step()
+    expect(of('oanda:GBPUSD')).toEqual([])
+    expect(of('oanda:USDGBP')).toEqual([])
+  })
+})
+
 describe('a session on another market\'s schedule', () => {
   /** Hourly BTC bars for every hour of the week -- weekends included -- labelled on the grid the
    * cache asks with. */
@@ -1082,6 +1217,56 @@ describe('an advance runs alone, and a failed read ends it in plain sight', () =
     // Landed, the same request goes through.
     await made.session.placeOrder({ symbol: SYM, side: 'buy', type: 'market', units: 1000 })
     expect(made.session.snapshot.trades.length).toBe(2)
+  })
+
+  test('the account is `moving` for the whole of an advance, and the trading surfaces are told as it starts and as it ends', async () => {
+    const { session } = make()
+    const told: boolean[] = []
+    session.subscribe((_snapshot, events) => {
+      if (events.length === 0) told.push(session.moving)
+    })
+    expect(session.moving).toBe(false)
+    const stepping = session.step()
+    // Told at once, before the advance has read anything.
+    expect(told).toEqual([true])
+    await stepping
+    // Then the landing (still moving: the chart is being brought there), then the end.
+    expect(told).toEqual([true, true, false])
+    expect(session.moving).toBe(false)
+  })
+
+  test('Play keeps it set between its steps -- told once each way -- and an action is refused until Play pauses', async () => {
+    const { session } = make()
+    await session.step()
+    const told: boolean[] = []
+    session.subscribe((_snapshot, events) => {
+      if (events.length === 0) told.push(session.moving)
+    })
+    session.setPlaying(true)
+    expect(told).toEqual([true])
+    await session.step()
+    await session.step()
+    // The landings only: the surfaces never saw it stop between two steps.
+    expect(told.every((moving) => moving)).toBe(true)
+    // Between two steps: refused, as the surfaces say.
+    expect(session.moving).toBe(true)
+    await expect(session.placeOrder({ symbol: SYM, side: 'buy', type: 'market', units: 1000 })).rejects.toThrow('The replay is playing. Pause it, then try again')
+    expect(session.snapshot.trades).toEqual([])
+    session.setPlaying(false)
+    expect(told.at(-1)).toBe(false)
+    expect(session.moving).toBe(false)
+    await session.placeOrder({ symbol: SYM, side: 'buy', type: 'market', units: 1000 })
+    expect(session.snapshot.trades.length).toBe(1)
+  })
+
+  test('paused mid-step, it stays set until that step lands', async () => {
+    const { session } = make()
+    session.setPlaying(true)
+    const stepping = session.step()
+    session.setPlaying(false)
+    expect(session.moving).toBe(true)
+    await stepping
+    expect(session.moving).toBe(false)
   })
 
   test('a bar read failing mid-walk lands the advance where it got to: the chart is told, it is saved, and it says why', async () => {

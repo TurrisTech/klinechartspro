@@ -205,6 +205,8 @@ export function createReplayControls(options: ReplayControlsOptions): ReplayCont
     onResult: (r) => options.onStop?.(r),
     onChange: () => {
       writeDelay(player.delayMs)
+      // The account is moving for the whole of a play, not only while each step runs.
+      controller.setPlaying?.(player.playing)
       render()
     },
     sleep: options.sleep,
@@ -1107,6 +1109,7 @@ export function createReplayControls(options: ReplayControlsOptions): ReplayCont
       sessionList?.dispose()
       window.removeEventListener('keydown', onKey, true)
       player.dispose()
+      controller.setPlaying?.(false)
       unsubscribe()
       unsubscribeSnapshot()
       win.dispose()

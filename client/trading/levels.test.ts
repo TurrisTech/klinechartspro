@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test'
-import type { SimAccount, SimQuote, SimTrade } from './api'
+import type { SimAccount, SimOrder, SimQuote, SimTrade } from './api'
 import type { InstrumentInfo } from './instrument'
 import type { LevelBasis } from './levels'
 import { installWindow } from '../plugins/testing'
@@ -54,6 +54,26 @@ function trade(over: Partial<SimTrade> = {}): SimTrade {
     realizedPnl: null,
     label: null,
     ...over
+  }
+}
+
+/** The order that opened `trade()`, placed with `stopLoss`. */
+function opening(stopLoss: number | null): SimOrder {
+  return {
+    id: 'o1',
+    symbol: 'oanda:EURUSD',
+    side: 'buy',
+    type: 'market',
+    units: 10_000,
+    price: null,
+    stopLoss,
+    takeProfit: null,
+    status: 'filled',
+    createdAt: 0,
+    filledAt: 0,
+    fillPrice: 1.1,
+    tradeId: 't1',
+    label: null
   }
 }
 
@@ -236,13 +256,34 @@ describe('ending a trade', () => {
   })
 
   test('a reverse carries the stop and target across at their distances', () => {
-    const r = reverseOrder(trade({ stopLoss: 1.098, takeProfit: 1.104 }), QUOTE, 5)
+    const r = reverseOrder(trade({ stopLoss: 1.098, takeProfit: 1.104 }), QUOTE, 5, [opening(1.098)])
     // A sell fills at the bid, 1.10000: stop 20 pips above, target 40 below.
     expect(r).toEqual({ side: 'sell', units: 10_000, fill: 1.1, stopLoss: 1.102, takeProfit: 1.096 })
   })
 
   test('a reverse without levels sends none', () => {
-    expect(reverseOrder(trade(), QUOTE, 5)).toEqual({ side: 'sell', units: 10_000, fill: 1.1, stopLoss: undefined, takeProfit: undefined })
-    expect(reverseOrder(trade(), undefined, 5)).toBeNull()
+    expect(reverseOrder(trade(), QUOTE, 5, [])).toEqual({ side: 'sell', units: 10_000, fill: 1.1, stopLoss: undefined, takeProfit: undefined })
+    expect(reverseOrder(trade(), undefined, 5, [])).toBeNull()
+  })
+
+  // A long from 1.10000 placed with a 20-pip stop and a 100-pip target; the market is at 1.10600.
+  const UP: SimQuote = { time: 0, bid: 1.106, ask: 1.1062 }
+
+  test('a stop trailed into profit is carried at the risk it was placed with, not its distance now', () => {
+    // Trailed to +50 pips: mirrored, that was a 50-pip risk on the new short.
+    const r = reverseOrder(trade({ stopLoss: 1.105, takeProfit: 1.11 }), UP, 5, [opening(1.098)])
+    expect(r).toEqual({ side: 'sell', units: 10_000, fill: 1.106, stopLoss: 1.108, takeProfit: 1.096 })
+  })
+
+  test('a stop moved to the entry is carried at the risk it was placed with, not dropped', () => {
+    const r = reverseOrder(trade({ stopLoss: 1.1, stopMovedBy: 'breakeven' }), UP, 5, [opening(1.098)])
+    expect(r?.stopLoss).toBe(1.108)
+  })
+
+  test('a stop removed is not put back, and a trade never given a risk has none to carry', () => {
+    // The order had a stop, the trade has none now: the reverse gets none.
+    expect(reverseOrder(trade({ stopLoss: null }), UP, 5, [opening(1.098)])?.stopLoss).toBeUndefined()
+    // No stop when placed, one at the entry now: there is no risk to carry.
+    expect(reverseOrder(trade({ stopLoss: 1.1 }), UP, 5, [opening(null)])?.stopLoss).toBeUndefined()
   })
 })

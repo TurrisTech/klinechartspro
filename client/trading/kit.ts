@@ -633,6 +633,8 @@ export interface TradeActionsView {
   /** Why the trade cannot be reversed now, or null. */
   reverse: string | null
   reverseTitle: string
+  /** Why no action is open now -- the replay is moving (session.ts `movingRefusal`) -- or null. */
+  moving: string | null
   /** Each fraction of the trade a Close chip ends, with its units (null: too small to split). */
   fractions: Array<{ fraction: number; units: number | null; title: string }>
 }
@@ -667,18 +669,18 @@ export class TradeActions {
 
   update(view: TradeActionsView): void {
     this.id = view.id
-    allow(this.breakeven, view.breakeven, view.breakevenTitle)
+    allow(this.breakeven, view.moving ?? view.breakeven, view.breakevenTitle)
     const reverseArmed = view.armed === armKey.reverse(this.id)
     this.reverse.textContent = reverseArmed ? 'Confirm reverse' : 'Reverse'
     this.reverse.classList.toggle('is-armed', reverseArmed)
-    allow(this.reverse, view.reverse, view.reverseTitle)
+    allow(this.reverse, view.moving ?? view.reverse, view.reverseTitle)
     for (const { fraction, units, title } of view.fractions) {
       const b = this.closes.get(fraction)
       if (!b) continue
       const armed = view.armed === armKey.close(this.id, fraction)
       b.textContent = armed ? 'Confirm' : FRACTION_TEXT[String(fraction)]
       b.classList.toggle('is-armed', armed)
-      allow(b, units === null ? 'Too small to split' : null, title)
+      allow(b, view.moving ?? (units === null ? 'Too small to split' : null), title)
     }
   }
 }

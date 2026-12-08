@@ -87,6 +87,11 @@ interface ReplayWalkerOptions {
   /** Whether an instant is in the viewer's quiet hours (quiet.ts), where a milestone reached is
    * not heard (`heard`). Absent: nothing is silenced. */
   silenced?: (at: number) => boolean
+  /** Puts the quote converting the walked instrument's P&L into the account currency in the
+   * engine, as of `at`, from the joining pair's `interval` bars (quotes.ts `JoiningRate`): called
+   * before every bar the engine is fed, at the bar's open, so whatever closes on it is booked at
+   * a rate known by then. Only for a cross; absent, nothing is asked. */
+  rate?: (at: number, interval: string) => Promise<unknown>
 }
 
 /** Where a walk has got: what it handed the observer, why it stopped. */
@@ -154,7 +159,7 @@ export class ReplayWalker {
           break walk
         }
         cache.take(bar.end)
-        if (await this.handOver(bar, trail)) break walk
+        if (await this.handOver(bar, trail, null)) break walk
         if (performance.now() - trail.sliceStart > WALK_YIELD_MS) {
           trail.report()
           await nextTask()
@@ -197,7 +202,7 @@ export class ReplayWalker {
       for (const bar of await barSource.fetch(symbol, trail.base, from, to, 'all', grid)) {
         if (bar.open < from || bar.end > to) continue
         if (await this.breathe(trail)) return true
-        if (await this.handOver(bar, trail)) return true
+        if (await this.handOver(bar, trail, null)) return true
       }
       return false
     }
@@ -210,7 +215,7 @@ export class ReplayWalker {
         // Nothing can happen on it, so nothing does: the watches' baseline moves on, and the
         // engine takes its quote and clock. Whatever it reports all the same is kept, and ends the
         // run as a fill on a base bar would -- never dropped.
-        if (await this.handOver(candle, trail, true)) return true
+        if (await this.handOver(candle, trail, levels[level])) return true
       } else if (await this.skim(level + 1, candle.open, candle.end, levels, trail)) return true
       at = candle.end
     }
@@ -219,12 +224,13 @@ export class ReplayWalker {
   }
 
   /** Hand `bar` over, the one way every walk does: to the engine when something can fill --
-   * refined onto the finer stored bars inside it (`consume`), unless it is a candle the skim
-   * found quiet and hands over `whole` -- then to the observer, then the cursor to its close.
-   * True when the walk stops on it: a fill or a close paused it, or the observer raised
-   * something on it (never on a `whole` candle: it was handed over because nothing could). */
-  private async handOver(bar: ReplayBar, trail: WalkState, whole = false): Promise<boolean> {
-    const fed = !trail.fillable ? [] : whole ? this.opts.engine.onBar(toBidAsk(bar, this.opts.symbol)) : await this.consume(bar, trail.base)
+   * refined onto the finer stored bars inside it (`consume`), unless it is a candle of the
+   * interval `whole` the skim found quiet and hands over whole -- then to the observer, then the
+   * cursor to its close. True when the walk stops on it: a fill or a close paused it, or the
+   * observer raised something on it (never on a `whole` candle: it was handed over because nothing
+   * could). */
+  private async handOver(bar: ReplayBar, trail: WalkState, whole: string | null): Promise<boolean> {
+    const fed = !trail.fillable ? [] : whole !== null ? await this.feed(bar, whole) : await this.consume(bar, trail.base)
     const produced = this.heard(fed)
     trail.events.push(...produced)
     // After the engine, so anything an observer raises sees the account as this bar left it --
@@ -240,7 +246,7 @@ export class ReplayWalker {
     // A firing watch ends ANY advance, a Step as much as Next alert: it is the move the watch
     // was placed to catch, and walking on past it would put the cursor, and every pane,
     // somewhere other than where it happened.
-    if (!whole && raised.length > 0) {
+    if (whole === null && raised.length > 0) {
       trail.observed = raised
       return true
     }
@@ -311,17 +317,17 @@ export class ReplayWalker {
     const { engine, symbol } = this.opts
     const orders = [...engine.orders.values()]
     const trades = [...engine.trades.values()]
-    if (!canFill(orders, trades, symbol)) return engine.onBar(toBidAsk(bar, symbol))
+    if (!canFill(orders, trades, symbol)) return this.feed(bar, interval)
     const band = bar.bid && bar.ask ? { bidLow: bar.bid.l, bidHigh: bar.bid.h, askLow: bar.ask.l, askHigh: bar.ask.h } : { bidLow: bar.l, bidHigh: bar.h, askLow: bar.l, askHigh: bar.h }
-    if (!intersectsWorking(band, orders, trades, symbol)) return engine.onBar(toBidAsk(bar, symbol))
+    if (!intersectsWorking(band, orders, trades, symbol)) return this.feed(bar, interval)
     const finer = finerStored(interval, this.opts.storedIntervals)
     const next = finer.at(-1)
-    if (next === undefined) return engine.onBar(toBidAsk(bar, symbol))
+    if (next === undefined) return this.feed(bar, interval)
     const cache = this.refinement(next)
     cache.seek(bar.open)
     await cache.ensure(bar.end)
     const parts = cache.take(bar.end).filter((p) => p.open >= bar.open && p.end <= bar.end)
-    if (parts.length === 0) return engine.onBar(toBidAsk(bar, symbol))
+    if (parts.length === 0) return this.feed(bar, interval)
     // Only a descent that can read again part way needs the copy: with nothing finer than
     // `next`, every read this bar makes was made above, before any part was fed.
     const before = atomic && finerStored(next, this.opts.storedIntervals).length > 0 ? engine.toState() : null
@@ -333,6 +339,14 @@ export class ReplayWalker {
       throw err
     }
     return events
+  }
+
+  /** One bar of `interval` into the engine -- for a cross, after the joining pair's quote as of its
+   * open (`rate`). */
+  private feed(bar: ReplayBar, interval: string): SimEvent[] | Promise<SimEvent[]> {
+    const { engine, symbol, rate } = this.opts
+    if (!rate) return engine.onBar(toBidAsk(bar, symbol))
+    return rate(bar.open, interval).then(() => engine.onBar(toBidAsk(bar, symbol)))
   }
 
   private refinement(interval: string): BarCache {
