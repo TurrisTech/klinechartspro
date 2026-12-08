@@ -158,6 +158,24 @@ const PLAY_SETTLE_MS = 5_000
 /** The longest a switch to another replay waits for this one's last save. */
 const SWITCH_SAVE_WAIT_MS = 5_000
 
+/** The saves the last replay mounted on this page still had in flight when it was torn down. A
+ * rebuild into the same replay (a workspace switch, Revert) reads the session's rev; read before
+ * those land, it is stale, and the first save of the new mount would answer 409 -- which is how
+ * another tab's save is told now, and stops the saving. */
+let lastMountSaves: Promise<void> = Promise.resolve()
+
+/** Wait (a while, at most) for the last mount's saves to land. */
+async function settleLastMount(): Promise<void> {
+  let timer: ReturnType<typeof setTimeout> | undefined
+  await Promise.race([
+    lastMountSaves,
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, SWITCH_SAVE_WAIT_MS)
+    })
+  ])
+  clearTimeout(timer)
+}
+
 /** Which of the stored ladder the store holds for the instrument around `at` -- of the intervals
  * its vendor stores, never one the server would only fold (`probeStoredIntervals`). */
 function storedIntervalsFor(symbol: string, at: number, grid: CandleGrid): Promise<string[]> {
@@ -212,11 +230,12 @@ export async function startReplayFlow(chartPro: KLineChartPro, anchor: HTMLEleme
       pickBarOnChart(chartPro.getPanes(), (pick) => done(pick?.startAt ?? null))
     },
     sessions: pastReplays,
-    onStart: ({ startAt, balance, base }) => {
-      void (async () => {
-        const cursor = grid.start(base, startAt)
-        const created = await simApi.create({ mode: 'replay', balance, symbol })
-        const session = created.session
+    // The dialog waits on this, and says why when it fails (startdialog.ts).
+    onStart: async ({ startAt, balance, base }) => {
+      const cursor = grid.start(base, startAt)
+      const created = await simApi.create({ mode: 'replay', balance, symbol })
+      const session = created.session
+      try {
         const engine = new Engine(balance, session.account.currency)
         const state = new ReplayTradingSession({
           id: session.id,
@@ -240,9 +259,14 @@ export async function startReplayFlow(chartPro: KLineChartPro, anchor: HTMLEleme
           // with no watches.
         }).toState()
         await simApi.putState(session.id, session.rev, stampSaved(state, Date.now()))
-        writeIntent(safeStorage(), { sessionId: session.id, cursor })
-        rebuild()
-      })().catch((err) => console.error(`${REPLAY_LOG} could not start`, err))
+      } catch (err) {
+        // Not left half made: a session with no blob is a replay on the Sessions list that
+        // cannot be opened.
+        await simApi.remove(session.id).catch((cleanup) => console.error(`${REPLAY_LOG} could not remove the replay that failed to start (${session.id})`, cleanup))
+        throw err
+      }
+      writeIntent(safeStorage(), { sessionId: session.id, cursor })
+      rebuild()
     }
   })
 }
@@ -317,6 +341,7 @@ export async function mountBarReplay(
   boot: ReplayBoot,
   ctx: ReplayWallContext
 ): Promise<BarReplayController | null> {
+  await settleLastMount()
   let answer: Awaited<ReturnType<typeof simApi.get>>
   try {
     answer = await simApi.get(boot.intent.sessionId)
@@ -395,20 +420,12 @@ export async function mountBarReplay(
     dataEnd: () => latest,
     save: async (unstamped) => {
       const state = stampSaved(unstamped, Date.now())
-      try {
-        const saved = await simApi.putState(answer.session.id, rev, state)
-        rev = saved.session.rev
-      } catch (err) {
-        if (!(err instanceof OhlcvApiError && err.status === 409)) throw err
-        // Another tab saved: take its rev and write this state over it. Until a replay could
-        // follow the chart this waited for the next change instead, which dropped THIS state --
-        // harmless for a cursor the next step rewrites, not for the blob a follow rebuilds the
-        // wall from, which has no next change.
-        const fresh = await simApi.get(answer.session.id)
-        rev = fresh.session.rev
-        console.warn(`${REPLAY_LOG} stale rev; resynced to ${rev}`)
-        rev = (await simApi.putState(answer.session.id, rev, state)).session.rev
-      }
+      // A 409 is another tab's save, newer than what this one read: it is not written over. The
+      // session stops saving and the controls say to reload (session.ts `saveFailed`). This page's
+      // own earlier mount cannot be the other writer: a mount waits for the last one's saves to
+      // land before it reads the rev (`settleLastMount`).
+      const saved = await simApi.putState(answer.session.id, rev, state)
+      rev = saved.session.rev
       // Only while the page is still in THIS replay: a save that lands after Exit -- a follow's,
       // or one queued by the last step -- must not write back the intent Exit cleared, which would
       // put the next rebuild or reload back into a replay the user left.
@@ -617,6 +634,7 @@ export async function mountBarReplay(
       controls.dispose()
       dock.teardown()
       session.dispose()
+      lastMountSaves = session.flushSaves()
       hub.dumpAll()
     }
   }

@@ -301,8 +301,13 @@ export class ReplayWalker {
 
   /** Feed one bar of `interval` to the engine -- or, when it can interact with something
    * working, the finer stored bars inside it instead (recursively, down to the finest
-   * stored). Refinement changes which bars the engine sees, never where the cursor lands. */
-  private async consume(bar: ReplayBar, interval: string): Promise<SimEvent[]> {
+   * stored). Refinement changes which bars the engine sees, never where the cursor lands.
+   *
+   * All or nothing for the bar handed over (`atomic`; its parts are not): a finer read failing part way through its
+   * parts -- a part that descends again reads its own finer bars -- puts the engine back as it was
+   * before the bar, so a failed read never leaves the account inside a bar the cursor has not
+   * passed. */
+  private async consume(bar: ReplayBar, interval: string, atomic = true): Promise<SimEvent[]> {
     const { engine, symbol } = this.opts
     const orders = [...engine.orders.values()]
     const trades = [...engine.trades.values()]
@@ -317,8 +322,16 @@ export class ReplayWalker {
     await cache.ensure(bar.end)
     const parts = cache.take(bar.end).filter((p) => p.open >= bar.open && p.end <= bar.end)
     if (parts.length === 0) return engine.onBar(toBidAsk(bar, symbol))
+    // Only a descent that can read again part way needs the copy: with nothing finer than
+    // `next`, every read this bar makes was made above, before any part was fed.
+    const before = atomic && finerStored(next, this.opts.storedIntervals).length > 0 ? engine.toState() : null
     const events: SimEvent[] = []
-    for (const part of parts) events.push(...(await this.consume(part, next)))
+    try {
+      for (const part of parts) events.push(...(await this.consume(part, next, false)))
+    } catch (err) {
+      if (before) engine.restore(before)
+      throw err
+    }
     return events
   }
 

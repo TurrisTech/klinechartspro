@@ -12,6 +12,7 @@ import type {
   SimTrailingStop,
   TrailRequest
 } from '../trading/api'
+import { pairCurrencies } from '../trading/metrics'
 
 // PURE. The TypeScript port of wdashboard-server's fill engine (wdashboard_server/sim/
 // engine.py), which is the specification: same types, same events, same ids, no I/O.
@@ -26,8 +27,15 @@ import type {
 // - every fill opens an independent trade (hedging; a position is derived);
 // - a long closes on the bid, a short on the ask; SL/TP evaluate on the closing side and
 //   fill at their price, except across a gap (SL at the worse open, TP at the better open);
-// - one bar reaching both SL and TP takes the stop (conservative);
-// - P&L in the quote currency; balance = sum of realized P&L.
+// - a bar's OPEN is judged first: a trade open before the bar whose SL or TP the open is
+//   already beyond closes there, whatever the rest of the bar reaches;
+// - the rest of one bar reaching both SL and TP takes the stop (conservative);
+// - a trade a resting order opens INSIDE a bar never exits at that bar's open: its SL is taken
+//   at the stop's price when the range reaches it, its TP at the target's price only when the
+//   bar CLOSES at or beyond it;
+// - P&L is computed in the quote currency (`realizedPnl`) and booked to the balance in the
+//   account currency at the close's rate (`rate`, kept as `closeRate`); with no quote to
+//   convert by it is booked unconverted and `closeRate` stays null.
 //
 // EXIT MANAGEMENT (engine.py's docstring, 2026-11-15) rides on an order and is carried to its
 // trade: a TRAILING STOP moves the trade's one stop loss behind the best closing-side price, from
@@ -181,7 +189,8 @@ export class Engine {
     for (const [k, q] of Object.entries(state.quotes)) engine.quotes.set(k, { ...q })
     // A replay saved before exit management has none: it reads as none.
     for (const o of state.orders) engine.orders.set(o.id, withManagement(copyRecord(o)))
-    for (const t of state.trades) engine.trades.set(t.id, { ...withManagement(copyRecord(t)), stopMovedBy: t.stopMovedBy ?? null })
+    // A trade closed before the engine converted has no rate: it was booked unconverted.
+    for (const t of state.trades) engine.trades.set(t.id, { ...withManagement(copyRecord(t)), stopMovedBy: t.stopMovedBy ?? null, closeRate: t.closeRate ?? null })
     return engine
   }
 
@@ -222,9 +231,32 @@ export class Engine {
     let total = 0
     for (const trade of this.openTrades()) {
       const q = this.quotes.get(trade.symbol)
-      if (q) total += pnl(trade.side, trade.units, trade.entryPrice, trade.side === 'buy' ? q.bid : q.ask)
+      if (q) total += pnl(trade.side, trade.units, trade.entryPrice, trade.side === 'buy' ? q.bid : q.ask) * (this.rate(trade.symbol) ?? 1)
     }
     return total
+  }
+
+  /** The factor taking an amount in `symbol`'s quote currency to the account currency at the
+   * newest quotes, or null when no quote held supplies one (engine.py `Engine.rate`): 1 for an
+   * instrument quoted in the account currency or naming none, one over its own mid when the
+   * account currency is its base, else the mid of a held pair joining the two -- the direct one
+   * before the inverse, keys in order. */
+  rate(symbol: string): number | null {
+    const pair = pairCurrencies(symbol)
+    if (!pair || pair.quote === this.currency) return 1
+    if (pair.base === this.currency) return inverse(this.quotes.get(symbol))
+    let inv: number | null = null
+    for (const key of [...this.quotes.keys()].sort()) {
+      const other = pairCurrencies(key)
+      if (!other) continue
+      if (other.base === pair.quote && other.quote === this.currency) {
+        const m = mid(this.quotes.get(key))
+        if (m !== null) return m
+      } else if (other.base === this.currency && other.quote === pair.quote && inv === null) {
+        inv = inverse(this.quotes.get(key))
+      }
+    }
+    return inv
   }
 
   equity(): number {
@@ -241,7 +273,7 @@ export class Engine {
 
   submit(request: SubmitRequest): { order: Order; events: Event[] } {
     const { symbol, side, type, units } = request
-    if (!(units > 0)) throw new SimError('units must be positive')
+    if (!finite(units) || !(units > 0)) throw new SimError('units must be positive')
     if (side !== 'buy' && side !== 'sell') throw new SimError(`unknown side '${side}'`)
     if (type !== 'market' && type !== 'limit' && type !== 'stop') throw new SimError(`unknown order type '${type}'`)
     const quote = this.quotes.get(symbol)
@@ -249,7 +281,7 @@ export class Engine {
     let price: number | null = request.price ?? null
     if (type === 'market') price = null
     else {
-      if (price === null || !(price > 0)) throw new SimError(`a ${type} order needs a price`)
+      if (price === null || !finite(price) || !(price > 0)) throw new SimError(`a ${type} order needs a price`)
       checkRestingPrice(side, type, price, quote)
     }
     const stopLoss = request.stopLoss ?? null
@@ -303,6 +335,7 @@ export class Engine {
     // refused amendment leaves the order exactly as it was.
     let newPrice = order.price
     if (patch.price !== undefined) {
+      if (!finite(patch.price) || !(patch.price > 0)) throw new SimError(`a ${order.type} order needs a price`)
       const quote = this.quotes.get(order.symbol)
       if (!quote) throw new SimError(`no price yet for ${order.symbol}`)
       checkRestingPrice(order.side, order.type, patch.price, quote)
@@ -354,9 +387,12 @@ export class Engine {
     if (trade.closedAt !== null) throw new SimError(`trade ${tradeId} is closed`)
     const quote = this.quotes.get(trade.symbol)
     if (!quote) throw new SimError(`no price yet for ${trade.symbol}`)
+    if (units !== undefined && units !== null && (!finite(units) || !(units > 0))) throw new SimError('units must be positive')
+    // OANDA refuses a close larger than the trade; closing it all would close more than asked.
+    if (units !== undefined && units !== null && units > trade.units) throw new SimError(`trade ${tradeId} has only ${trade.units} units`)
     const price = trade.side === 'buy' ? quote.bid : quote.ask
     const at = Math.max(this.clock, quote.time)
-    if (units !== undefined && units !== null && units > 0 && units < trade.units) trade = this.split(trade, units)
+    if (units !== undefined && units !== null && units < trade.units) trade = this.split(trade, units)
     return [this.close(trade, price, at, 'manual')]
   }
 
@@ -383,7 +419,7 @@ export class Engine {
       if (price !== null) events.push(this.fill(order, price, quote.time))
     }
     for (const trade of this.openTrades(quote.symbol)) {
-      const hit = protectionHit(trade, quote.bid, quote.ask, quote.bid, quote.ask, quote.bid, quote.ask)
+      const hit = openHit(trade, quote.bid, quote.ask)
       if (hit) {
         events.push(this.close(trade, hit.price, quote.time, hit.reason))
         continue
@@ -395,23 +431,27 @@ export class Engine {
   }
 
   /** Fold one bar: the open first (gaps), then the range, then the close. A trade an order
-   * opens on this bar is judged on this bar's whole range for protection. */
+   * opens on this bar is judged on this same bar, by the rules for the part of it the trade
+   * can have seen: all of it when it filled at the open, an unknown part otherwise (`insideHit`). */
   onBar(bar: BidAskBar): Event[] {
     const events: Event[] = []
     this.quotes.set(bar.symbol, { symbol: bar.symbol, time: bar.time, bid: bar.bidOpen, ask: bar.askOpen })
     this.clock = Math.max(this.clock, bar.time)
+    // Trades a resting order opened INSIDE this bar: the open is not a price they saw.
+    const inside = new Set<string>()
     for (const order of this.pendingOrders(bar.symbol)) {
       const price = restingFillPrice(order, bar.bidOpen, bar.askOpen, bar.bidLow, bar.askHigh, bar.bidHigh, bar.askLow)
       if (price !== null) {
-        const at = gapped(order, bar) ? bar.time : midBar(bar)
-        events.push(this.fill(order, price, at))
+        const gap = gapped(order, bar)
+        events.push(this.fill(order, price, gap ? bar.time : midBar(bar)))
+        if (!gap && order.tradeId !== null) inside.add(order.tradeId)
       }
     }
     for (const trade of this.openTrades(bar.symbol)) {
-      const hit = protectionHit(trade, bar.bidOpen, bar.askOpen, bar.bidLow, bar.askHigh, bar.bidHigh, bar.askLow)
+      // The open first: it is known to come before the rest of the bar.
+      const hit = inside.has(trade.id) ? insideHit(trade, bar) : (openHit(trade, bar.bidOpen, bar.askOpen) ?? rangeHit(trade, bar))
       if (hit) {
-        const at = trade.openedAt < bar.time && protectionGapped(trade, bar) ? bar.time : midBar(bar)
-        events.push(this.close(trade, hit.price, Math.max(at, trade.openedAt), hit.reason))
+        events.push(this.close(trade, hit.price, Math.max(midBar(bar), trade.openedAt), hit.reason))
         continue
       }
       // Survived the bar: management on its close, milestones on its range when the trade was
@@ -447,6 +487,7 @@ export class Engine {
       closePrice: null,
       closeReason: null,
       realizedPnl: null,
+      closeRate: null,
       label: order.label,
       trailingStop: orderTrail(order.trailingStop ?? null),
       breakeven: orderBreakeven(order.breakeven ?? null),
@@ -463,7 +504,9 @@ export class Engine {
     trade.closePrice = price
     trade.closeReason = reason
     trade.realizedPnl = pnl(trade.side, trade.units, trade.entryPrice, price)
-    this.balance += trade.realizedPnl
+    // Booked in the account currency at the rate of this moment; unconverted with none.
+    trade.closeRate = this.rate(trade.symbol)
+    this.balance += trade.realizedPnl * (trade.closeRate ?? 1)
     return event('close', at, { tradeId: trade.id, price, reason })
   }
 
@@ -596,8 +639,8 @@ function checkRestingPrice(side: SimSide, type: SimOrderType, price: number, quo
 }
 
 function checkProtection(side: SimSide, stopLoss: number | null, takeProfit: number | null, reference: number): void {
-  if (stopLoss !== null && stopLoss <= 0) throw new SimError('stop loss must be positive')
-  if (takeProfit !== null && takeProfit <= 0) throw new SimError('take profit must be positive')
+  if (stopLoss !== null && (!finite(stopLoss) || stopLoss <= 0)) throw new SimError('stop loss must be positive')
+  if (takeProfit !== null && (!finite(takeProfit) || takeProfit <= 0)) throw new SimError('take profit must be positive')
   if (side === 'buy') {
     if (stopLoss !== null && stopLoss >= reference) throw new SimError(`a long's stop loss ${stopLoss} must be below ${reference}`)
     if (takeProfit !== null && takeProfit <= reference) throw new SimError(`a long's take profit ${takeProfit} must be above ${reference}`)
@@ -634,31 +677,62 @@ function gapped(order: Order, bar: BidAskBar): boolean {
   return order.side === 'buy' ? open >= p : open <= p
 }
 
-function protectionHit(
-  trade: Trade,
-  bidOpen: number,
-  askOpen: number,
-  bidLow: number,
-  askHigh: number,
-  bidHigh: number,
-  askLow: number
-): { reason: CloseReason; price: number } | null {
+type Hit = { reason: CloseReason; price: number }
+
+/** If one price -- a quote, or a bar's open -- is at or beyond the trade's stop loss or take
+ * profit: the trade closes at that price, the level's own when the price is on it, the worse one
+ * for a stop and the better one for a target past it. Within a part in 1e9: a trailed stop can
+ * sit an ulp off the decimal it means. */
+function openHit(trade: Trade, bid: number, ask: number): Hit | null {
   const { stopLoss: sl, takeProfit: tp } = trade
-  // Within a part in 1e9: a trailed stop can sit an ulp off the decimal it means.
   if (trade.side === 'buy') {
-    if (sl !== null && bidLow <= sl + tolerance(sl)) return { reason: 'stop_loss', price: Math.min(sl, bidOpen) }
-    if (tp !== null && bidHigh >= tp - tolerance(tp)) return { reason: 'take_profit', price: Math.max(tp, bidOpen) }
+    if (sl !== null && bid <= sl + tolerance(sl)) return { reason: 'stop_loss', price: Math.min(sl, bid) }
+    if (tp !== null && bid >= tp - tolerance(tp)) return { reason: 'take_profit', price: Math.max(tp, bid) }
   } else {
-    if (sl !== null && askHigh >= sl - tolerance(sl)) return { reason: 'stop_loss', price: Math.max(sl, askOpen) }
-    if (tp !== null && askLow <= tp + tolerance(tp)) return { reason: 'take_profit', price: Math.min(tp, askOpen) }
+    if (sl !== null && ask >= sl - tolerance(sl)) return { reason: 'stop_loss', price: Math.max(sl, ask) }
+    if (tp !== null && ask <= tp + tolerance(tp)) return { reason: 'take_profit', price: Math.min(tp, ask) }
   }
   return null
 }
 
-function protectionGapped(trade: Trade, bar: BidAskBar): boolean {
+/** If the bar's range reaches the stop loss or take profit of a trade its open left open: at the
+ * level's price; both reached, the stop loss. */
+function rangeHit(trade: Trade, bar: BidAskBar): Hit | null {
   const { stopLoss: sl, takeProfit: tp } = trade
-  if (trade.side === 'buy') return (sl !== null && bar.bidOpen <= sl + tolerance(sl)) || (tp !== null && bar.bidOpen >= tp - tolerance(tp))
-  return (sl !== null && bar.askOpen >= sl - tolerance(sl)) || (tp !== null && bar.askOpen <= tp + tolerance(tp))
+  if (trade.side === 'buy') {
+    if (sl !== null && bar.bidLow <= sl + tolerance(sl)) return { reason: 'stop_loss', price: sl }
+    if (tp !== null && bar.bidHigh >= tp - tolerance(tp)) return { reason: 'take_profit', price: tp }
+  } else {
+    if (sl !== null && bar.askHigh >= sl - tolerance(sl)) return { reason: 'stop_loss', price: sl }
+    if (tp !== null && bar.askLow <= tp + tolerance(tp)) return { reason: 'take_profit', price: tp }
+  }
+  return null
+}
+
+/** A trade a resting order opened inside `bar`: the stop loss when the range reaches it, the
+ * take profit only when the bar closes at or beyond it -- each at its own price, never the
+ * open's (the open came before the trade). */
+function insideHit(trade: Trade, bar: BidAskBar): Hit | null {
+  const { stopLoss: sl, takeProfit: tp } = trade
+  if (trade.side === 'buy') {
+    if (sl !== null && bar.bidLow <= sl + tolerance(sl)) return { reason: 'stop_loss', price: sl }
+    if (tp !== null && bar.bidClose >= tp - tolerance(tp)) return { reason: 'take_profit', price: tp }
+  } else {
+    if (sl !== null && bar.askHigh >= sl - tolerance(sl)) return { reason: 'stop_loss', price: sl }
+    if (tp !== null && bar.askClose <= tp + tolerance(tp)) return { reason: 'take_profit', price: tp }
+  }
+  return null
+}
+
+function mid(quote: Quote | undefined): number | null {
+  if (!quote) return null
+  const m = (quote.bid + quote.ask) / 2
+  return Number.isFinite(m) && m > 0 ? m : null
+}
+
+function inverse(quote: Quote | undefined): number | null {
+  const m = mid(quote)
+  return m === null ? null : 1 / m
 }
 
 /** The instant an intra-bar event is stamped with: the bar's open (the true instant is

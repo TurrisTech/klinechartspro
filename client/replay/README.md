@@ -502,9 +502,12 @@ by `mount.test.ts`):
   always for the newest -- and only its blob is written.
 - **Withdrawn while the blob is being written** (the pane picked back, or ×): the walked
   instrument's blob is written back over it, and the session saves as before.
-- **Nothing saves over the moved blob**: once it is queued the old session writes nothing more,
-  and a stale-rev save (`409`, another tab) now resyncs and writes again at once rather than
-  waiting for a next change a follow never has.
+- **Nothing saves over the moved blob**: once it is queued the old session writes nothing more.
+  A stale-rev save (`409`) is another tab's newer state, and is never written over (2026-12-08;
+  it used to resync and write again): the session stops saving, the follow stays where it is, and
+  the controls say the replay was changed in another tab, with Reload. A rebuild into the same
+  replay waits for the last mount's saves before it reads the rev, so its own first save is not
+  taken for another tab's.
 - **Exit while a save is in flight** (a follow's, or the last step's): a save landing after Exit
   no longer writes back the replay intent Exit cleared, which put the next rebuild or reload back
   into the replay just left.
@@ -988,8 +991,10 @@ another instrument refused; and the three races above. `mount.test.ts` mounts `m
 for real over a fake one-pane wall and a stubbed server (happy-dom, this file only): a pick on the
 active pane writes one blob walking the new instrument at the same cursor and asks for one
 rebuild, whose mount takes the follow's probe; an open trade writes nothing and shows the notice;
-a wall mounted with no pane on the instrument walked follows its active pane; a `409` still
-writes the blob; a save after Exit leaves the intent cleared. `controls.test.ts` renders the
+a wall mounted with no pane on the instrument walked follows its active pane; a `409` writes
+nothing over the other tab's blob and says to reload; a rebuild into the same replay does not
+409 on its own save; a save after Exit leaves the intent cleared; a replay whose opening blob is
+refused is deleted again and the start dialog says so. `controls.test.ts` renders the
 notice in each state. `goto.test.ts` pins Go to's day rule on all three schedules
 and across the DST change, and `onBaseBoundary`; `alerts.test.ts` pins the look-ahead (reused
 from a later cursor short of its hit, not past it; stale on an edit; a press waiting on it; a

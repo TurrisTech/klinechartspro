@@ -3,10 +3,12 @@ import type { SimSnapshot, SimTrade } from './api'
 import {
   balanceSeries,
   balancesBefore,
+  bookedAmount,
   closedMove,
   closedShareOfBalance,
   closedTrades,
   equitySeries,
+  markInAccount,
   maxDrawdown,
   markToMarket,
   openAt,
@@ -94,6 +96,21 @@ describe('a closed trade in the account currency', () => {
     expect(realisedInAccount(t, { currency: 'USD' })).toBeCloseTo(10, 10)
   })
 
+  test('the rate the engine booked it at, whatever the pair', () => {
+    const cross = closed('a', 0, 1, 48, { symbol: 'oanda:EURGBP', closeRate: 1.2501 })
+    expect(realisedInAccount(cross, { currency: 'USD' })).toBeCloseTo(60.0048, 10)
+    expect(bookedAmount(cross)).toBeCloseTo(60.0048, 10)
+  })
+
+  test('a trade closed before the engine converted moved the balance unconverted', () => {
+    const old = closed('a', 0, 1, 9_800, { symbol: 'oanda:USDJPY', closePrice: 151 })
+    expect(bookedAmount(old)).toBe(9_800)
+    const now = 10_000 + 9_800 + 9_800 / 151.01
+    const s = snapshot([old, closed('b', 0, 2, 9_800, { symbol: 'oanda:USDJPY', closePrice: 151, closeRate: 1 / 151.01 })], now)
+    expect(balancesBefore(s).get('b')).toBeCloseTo(19_800, 6)
+    expect(balancesBefore(s).get('a')).toBeCloseTo(10_000, 6)
+  })
+
   test('a cross has no rate of its own at the close, and none is invented', () => {
     expect(realisedInAccount(closed('a', 0, 1, 25, { symbol: 'oanda:EURGBP' }), { currency: 'USD' })).toBeNull()
   })
@@ -123,7 +140,13 @@ describe('equity through time', () => {
     expect([0, HOUR, 2 * HOUR, 3 * HOUR].map((at) => openAt(t, at))).toEqual([false, true, true, false])
   })
 
-  test('mark to market as the engine books it: the move times the units, side-aware', () => {
+  test('a past mark in the account currency: over the mark where the account is the base', () => {
+    const jpy = trade({ symbol: 'oanda:USDJPY', side: 'buy', units: 10_000, entryPrice: 150 })
+    expect(markInAccount(jpy, 151, 'USD')).toBeCloseTo(10_000 / 151, 8)
+    expect(markInAccount(trade({ units: 10_000, entryPrice: 1.1 }), 1.101, 'USD')).toBeCloseTo(10, 8)
+  })
+
+  test('mark to market: the move times the units, side-aware', () => {
     expect(markToMarket(trade({ side: 'buy', units: 10_000, entryPrice: 1.1 }), 1.101)).toBeCloseTo(10, 8)
     expect(markToMarket(trade({ side: 'sell', units: 10_000, entryPrice: 1.1 }), 1.101)).toBeCloseTo(-10, 8)
   })

@@ -36,7 +36,7 @@ resolve_bun() {
 # same command line, different directory — out of the blast radius. Linux-only (/proc).
 running_pids() {
   local pid
-  for pid in $(pgrep -f 'client/serve\.ts' 2>/dev/null || true); do
+  for pid in $(pgrep -f 'client/dev/serve\.ts' 2>/dev/null || true); do
     # `if`, not `[[ ... ]] && echo`: a failed test on the LAST pid becomes the function's exit
     # status, and `pids=$(running_pids)` under `set -e` then kills the script without a word
     # whenever another checkout's server happens to be the last one pgrep lists.

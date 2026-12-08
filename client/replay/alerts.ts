@@ -34,7 +34,8 @@ export interface SearchProgress {
 export interface ReplayAlertBook {
   /** The alerts Next alert can stop at. */
   count(): number
-  /** The first alert triggering in `(after, until]`, or null. */
+  /** The first alert triggering in `(after, until]`, or null. Rejects when the search failed:
+   * a failure is no answer, and must never read as "nothing ahead". */
   next(after: number, until: number, progress: SearchProgress): Promise<AlertOccurrence | null>
   /** Start looking for the first alert after `after` now, so that a Next alert pressed later
    * finds the answer waiting. Optional: a book without it searches when asked. Resolves to the
@@ -65,6 +66,8 @@ interface Chain {
   step: Step | null
   /** Superseded, or stopped while awaited: either way nothing more is taken from it. */
   dropped: boolean
+  /** Why a search of it failed, if one did: it is dropped, and whoever waits on it is told. */
+  failure: unknown
 }
 
 interface Step {
@@ -113,7 +116,11 @@ export class ReplayAlerts implements ReplayAlertBook {
     if (this.count() === 0) return Promise.resolve(null)
     const chain = this.usable(this.chain, signature, after, until) ? (this.chain as Chain) : this.start(signature, after, until)
     void this.topUp(chain, after)
-    return this.first(chain, after, null).then((hit) => hit?.at ?? null)
+    // A failed look-ahead is only a press that will search for itself.
+    return this.first(chain, after, null).then(
+      (hit) => hit?.at ?? null,
+      () => null
+    )
   }
 
   dispose(): void {
@@ -129,7 +136,8 @@ export class ReplayAlerts implements ReplayAlertBook {
   }
 
   /** The first trigger after `after` the chain holds or finds -- waiting on its searches, which a
-   * waiter's Stop stops -- or null: none before `until`, or the chain was dropped. */
+   * waiter's Stop stops -- or null: none before `until`, or the chain was dropped. Rejects with
+   * the error when a search it waited on failed. */
   private async first(start: Chain, after: number, waiter: SearchProgress | null): Promise<AlertHit | null> {
     let chain = start
     for (;;) {
@@ -138,6 +146,7 @@ export class ReplayAlerts implements ReplayAlertBook {
       // when the chain is built, so changing the hours costs no search.
       const held = chain.hits.find((h) => h.at > after && !this.silenced(h.at))
       if (held) return held
+      if (chain.failure !== undefined) throw chain.failure
       if (chain.dropped || chain.exhausted) return null
       // Past everything the chain has searched, with nothing running: a chain from the cursor
       // finds the next trigger sooner than one searching on through the gap.
@@ -194,9 +203,11 @@ export class ReplayAlerts implements ReplayAlertBook {
           }
         },
         (err) => {
-          // A failed search is not an answer: drop the chain, and the press that wanted it says why.
+          // A failed search is not an answer: drop the chain, and the press that wanted it says why
+          // (`first` rethrows it). The next press starts a chain of its own.
           chain.step = null
           chain.dropped = true
+          chain.failure = err ?? new Error('the alert search failed')
           if (this.chain === chain) this.chain = null
           console.error('[replay] the alert search failed', err)
         }
@@ -225,7 +236,7 @@ export class ReplayAlerts implements ReplayAlertBook {
 
   private start(signature: string, after: number, until: number): Chain {
     if (this.chain) this.chain.dropped = true
-    const chain: Chain = { signature, from: after, until, hits: [], through: after, exhausted: false, step: null, dropped: false }
+    const chain: Chain = { signature, from: after, until, hits: [], through: after, exhausted: false, step: null, dropped: false, failure: undefined }
     this.chain = chain
     return chain
   }

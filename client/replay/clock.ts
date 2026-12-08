@@ -10,8 +10,9 @@ import { type CandleGrid, fromWall, toWall } from '../time/timeframes'
 /** `alert`: Next alert reached the instant a client alert triggers at. `watch`: an observer (a
  * price watch) fired during the advance -- discovered while walking, like `fill`. `cancel`:
  * the user stopped it, between two base bars. `none`: Next alert found nothing to go to, and
- * the cursor did not move. See `session.ts`. */
-export type StopReason = 'target' | 'alert' | 'fill' | 'watch' | 'cancel' | 'end' | 'none'
+ * the cursor did not move. `error`: a read failed -- the bars, or Next alert's search -- and the
+ * advance stopped where it had got to (`AdvanceResult.failed` says which). See `session.ts`. */
+export type StopReason = 'target' | 'alert' | 'fill' | 'watch' | 'cancel' | 'end' | 'none' | 'error'
 
 /** What the user asked for: N whole candles of an interval, to an instant (Go to), or "to the
  * end of the data". */

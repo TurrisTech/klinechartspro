@@ -23,10 +23,14 @@ import type { ProtectMode } from './prefs'
 // A level is stated in one of three units, the shared `protectMode` preference:
 //
 // - PIPS: the distance from the position's entry (a trade's fill, an order's price, the draft's
-//   entry), always positive -- which side it lies on follows from the side and the role;
+//   entry), positive on the side the role usually lies -- a long's stop below the entry, its target
+//   above -- and NEGATIVE past the entry: a stop a trail or a breakeven has moved into profit, a
+//   target an open trade has been given in loss. The sign is what makes such a level read back
+//   to itself; unsigned, stepping a trailed stop put it on the losing side;
 // - PRICE: the level itself;
 // - PERCENT: the share of the balance the position loses (a stop) or makes (a target) there, at
-//   its size -- which needs a size and a conversion to the account currency.
+//   its size -- which needs a size and a conversion to the account currency. Signed the same way:
+//   a stop that locks in a profit is a negative loss.
 //
 // Whatever it is stated in, the READOUT beside it gives the others, so every surface shows the
 // same four facts about a level: its price, its distance, what it realises, and its share of the
@@ -75,38 +79,59 @@ export function usableMode(mode: ProtectMode, ctx: PricingContext, sizedByStop =
   return ctx.info.pipSize !== null ? 'pips' : 'price'
 }
 
-/** A level as a field states it. Falls back to the price where the unit cannot be worked out
- * (no entry for a distance, no size for a share of the balance). */
-export function levelText(price: number, mode: ProtectMode, basis: LevelBasis): string {
+/** +1 when the role usually lies above the entry (a long's target, a short's stop), -1 below. */
+function away(side: SimSide, role: LevelRole): 1 | -1 {
+  return lies(side, role) === 'below' ? -1 : 1
+}
+
+/** `n` to `digits` decimals, never "-0.0". */
+function fixed(n: number, digits: number): string {
+  const text = n.toFixed(digits)
+  return Number(text) === 0 ? (0).toFixed(digits) : text
+}
+
+/** A level as a field states it: signed in pips and percent, negative past the entry (see the
+ * top of this file), so it reads back to itself (`parseLevel`). Falls back to the price where the
+ * unit cannot be worked out (no entry for a distance, no size for a share of the balance). */
+export function levelText(price: number, mode: ProtectMode, role: LevelRole, basis: LevelBasis): string {
   const { ctx, entry, units } = basis
   const info = ctx.info
   if (mode === 'price' || entry === null) return formatPrice(price, info.precision)
-  if (mode === 'pips' && info.pipSize !== null) return (Math.abs(price - entry) / info.pipSize).toFixed(1)
+  if (mode === 'pips' && info.pipSize !== null) return fixed((away(basis.side, role) * (price - entry)) / info.pipSize, 1)
   if (mode === 'percent' && units) {
     const o = outcome(basis.side, units, entry, price, ctx)
-    if (o.ofBalance !== null) return Math.abs(o.ofBalance).toFixed(2)
+    // A stop states what it loses, a target what it makes.
+    if (o.ofBalance !== null) return fixed(role === 'stop' ? -o.ofBalance : o.ofBalance, 2)
   }
   return formatPrice(price, info.precision)
 }
 
 /** A field's text to a price; '' is no level (null). Throws a sentence when the text cannot
- * become one. */
+ * become one. A distance or a share may be negative -- past the entry -- or 0, the entry itself;
+ * a price may not. */
 export function parseLevel(raw: string, mode: ProtectMode, role: LevelRole, basis: LevelBasis): number | null {
   const trimmed = raw.trim()
   if (trimmed === '') return null
   const value = Number(trimmed)
   const name = role === 'stop' ? 'stop loss' : 'take profit'
-  if (!Number.isFinite(value) || value <= 0) throw new Error(`Invalid ${name}`)
+  if (!Number.isFinite(value)) throw new Error(`Invalid ${name}`)
   const { ctx, entry, units } = basis
   const info = ctx.info
-  if (mode === 'price') return value
+  // Pips on an instrument with none are stated as the price (`levelText`), and read back as one.
+  if (mode === 'price' || (mode === 'pips' && info.pipSize === null)) {
+    if (value <= 0) throw new Error(`Invalid ${name}`)
+    return value
+  }
   if (entry === null) throw new Error(`No price to measure the ${name} from yet`)
   if (mode === 'pips' && info.pipSize !== null) {
-    const off = value * info.pipSize
-    return roundTo(lies(basis.side, role) === 'below' ? entry - off : entry + off, info.precision)
+    const level = roundTo(entry + away(basis.side, role) * value * info.pipSize, info.precision)
+    if (!(level > 0)) throw new Error(`Invalid ${name}`)
+    return level
   }
   if (units === null || units <= 0) throw new Error(`A ${name} in % of balance needs a size`)
-  const level = levelForBalancePercent(basis.side, role, units, entry, value, ctx)
+  if (value === 0) return entry
+  // Past the entry, a stop's loss is a gain and a target's gain a loss: the other role's level.
+  const level = levelForBalancePercent(basis.side, value > 0 ? role : role === 'stop' ? 'target' : 'stop', units, entry, Math.abs(value), ctx)
   if (level === null) throw new Error(`No ${ctx.account.currency} rate for ${ctx.currencies.quote}, so % of balance cannot be priced`)
   return level
 }
@@ -117,8 +142,10 @@ export function priceStep(info: InstrumentInfo): number {
 }
 
 /** The field's text a step on. Up makes the NUMBER in the field bigger -- a stop in pips further
- * away, a price higher -- and `big` is ten steps. An empty field starts at ten pips (or ten price
- * steps) from the entry, which is a level to adjust rather than to keep. */
+ * away, a price higher -- and `big` is ten steps. A distance never steps across the entry: one on
+ * the usual side stops at its smallest, one past the entry (negative) the same, and one at the
+ * entry (0) goes either way. An empty field starts at ten pips (or ten price steps) from the
+ * entry, which is a level to adjust rather than to keep. */
 export function stepLevelText(text: string, mode: ProtectMode, role: LevelRole, direction: 1 | -1, big: boolean, basis: LevelBasis): string {
   const info = basis.ctx.info
   const n = Number(text.trim())
@@ -127,10 +154,14 @@ export function stepLevelText(text: string, mode: ProtectMode, role: LevelRole, 
     const off = 10 * priceStep(info)
     const start = lies(basis.side, role) === 'below' ? basis.entry - off : basis.entry + off
     if (!(start > 0)) return text
-    return levelText(roundTo(start, info.precision), mode, basis)
+    return levelText(roundTo(start, info.precision), mode, role, basis)
   }
-  if (mode === 'pips') return Math.max(0.1, n + direction * (big ? 10 : 1)).toFixed(1)
-  if (mode === 'percent') return Math.max(0.01, n + direction * (big ? 1 : 0.1)).toFixed(2)
+  const distance = (step: number, least: number, digits: number): string => {
+    const next = n + direction * step
+    return fixed(n > 0 ? Math.max(least, next) : n < 0 ? Math.min(-least, next) : next, digits)
+  }
+  if (mode === 'pips') return distance(big ? 10 : 1, 0.1, 1)
+  if (mode === 'percent') return distance(big ? 1 : 0.1, 0.01, 2)
   const step = priceStep(info) * (big ? 10 : 1)
   const next = roundTo(n + direction * step, info.precision)
   return next > 0 ? formatPrice(next, info.precision) : text

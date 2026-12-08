@@ -128,7 +128,9 @@ describe('planOrder', () => {
   test('lots are 100,000 units; value and margin convert through the account currency', () => {
     expect(plan({}, { sizeMode: 'lots', lots: 0.25 }).units).toBe(25_000)
     expect(plan({}, { sizeMode: 'notional', notional: 11_001 }).units).toBe(10_000)
-    expect(plan({}, { sizeMode: 'units', units: 0.4 }).problems.size).toBeUndefined()
+    // Units are taken as typed -- but EURUSD trades whole units, so 0.4 of one is not a size.
+    expect(plan({}, { sizeMode: 'units', units: 0.4 }).problems.size).toBe('Whole units only')
+    expect(plan({}, { sizeMode: 'units', units: 1 }).problems.size).toBeUndefined()
   })
 
   test('% of balance is not a way to state the stop while the size comes from it', () => {
@@ -230,6 +232,35 @@ describe('the size', () => {
     expect(steppedSize('units', { ...DEFAULT_PREFS, units: 1000 }, EURUSD, -1, false)).toBeNull()
     expect(steppedSize('risk', { ...DEFAULT_PREFS, riskPercent: 100 }, EURUSD, 1, false)).toBeNull()
     expect(steppedSize('units', { ...DEFAULT_PREFS, units: 1 }, SPX, 1, false)).toBe(1.1)
+  })
+
+  test('a size typed that is not one fails the size slot, and the size stored before it is not sent', () => {
+    for (const [text, mode, problem] of [
+      ['', 'units', 'Type a size'],
+      ['0', 'units', 'The size must be more than 0'],
+      ['abc', 'units', 'The size must be a number'],
+      ['Infinity', 'units', 'The size must be a number'],
+      ['150', 'risk', 'At most 100% risk'],
+      ['150', 'margin', 'At most 100% margin']
+    ] as const) {
+      const p = plan({ sizeText: text, stopLoss: '20' }, { sizeMode: mode })
+      expect(p.problems.size).toBe(problem)
+      expect(p.units).toBeNull()
+      expect(isSendable(p)).toBe(false)
+      expect(sendRefusal(p)).toBe(problem)
+    }
+    expect(enteredSize('Infinity', 'units')).toBeNull()
+    // A size that is one: the stored size is the size, as before.
+    expect(plan({ sizeText: null }).units).toBe(10_000)
+  })
+
+  test('units on an instrument that trades whole units are whole: a fraction is not sent', () => {
+    const p = plan({}, { units: 1500.5 })
+    expect(p.problems.size).toBe('Whole units only')
+    expect(isSendable(p)).toBe(false)
+    // An instrument that trades tenths takes tenths, and no finer.
+    expect(plan({}, { units: 1.5 }, { info: SPX, quote: { time: 0, bid: 5000, ask: 5000.5 } }).problems.size).toBeUndefined()
+    expect(plan({}, { units: 1.55 }, { info: SPX, quote: { time: 0, bid: 5000, ask: 5000.5 } }).problems.size).toBe('Units in steps of 0.1')
   })
 
   test("switching how the size is given carries the order's size across", () => {

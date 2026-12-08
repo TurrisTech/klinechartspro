@@ -58,19 +58,45 @@ function trade(over: Partial<SimTrade> = {}): SimTrade {
 }
 
 describe('stating a level', () => {
-  test('pips are the distance from the entry, whichever side the level is on', () => {
-    expect(levelText(1.098, 'pips', eurusd())).toBe('20.0')
-    expect(levelText(1.104, 'pips', eurusd())).toBe('40.0')
+  test('pips are the distance from the entry, on the side the role usually lies', () => {
+    expect(levelText(1.098, 'pips', 'stop', eurusd())).toBe('20.0')
+    expect(levelText(1.104, 'pips', 'target', eurusd())).toBe('40.0')
+    expect(levelText(1.102, 'pips', 'stop', eurusd({ side: 'sell' }))).toBe('20.0')
   })
 
   test('percent is the share of the balance realised there, at the size', () => {
     // 10K units, 20 pips: 20 USD of a 10,000 balance.
-    expect(levelText(1.098, 'percent', eurusd())).toBe('0.20')
+    expect(levelText(1.098, 'percent', 'stop', eurusd())).toBe('0.20')
+    expect(levelText(1.102, 'percent', 'target', eurusd())).toBe('0.20')
   })
 
   test('falls back to the price where the unit cannot be worked out', () => {
-    expect(levelText(1.098, 'pips', eurusd({ entry: null }))).toBe('1.09800')
-    expect(levelText(1.098, 'percent', eurusd({ units: null }))).toBe('1.09800')
+    expect(levelText(1.098, 'pips', 'stop', eurusd({ entry: null }))).toBe('1.09800')
+    expect(levelText(1.098, 'percent', 'stop', eurusd({ units: null }))).toBe('1.09800')
+  })
+
+  // A trail or a breakeven moves a trade's stop past its entry, into profit; an open trade may be
+  // given a target in loss. Stated unsigned, such a level read back on the usual side: a long's
+  // stop trailed to 1.10300 showed 30.0 pips, and + proposed 31 pips below the entry, 1.09690.
+  test('a level past the entry is negative, and reads back to itself in pips and in % of balance', () => {
+    for (const [mode, text] of [
+      ['pips', '-30.0'],
+      ['percent', '-0.30']
+    ] as const) {
+      expect(levelText(1.103, mode, 'stop', eurusd())).toBe(text)
+      expect(parseLevel(text, mode, 'stop', eurusd())).toBeCloseTo(1.103, 9)
+    }
+    // A short's stop trailed below its entry; a long's target below its entry.
+    expect(levelText(1.097, 'pips', 'stop', eurusd({ side: 'sell' }))).toBe('-30.0')
+    expect(parseLevel('-30.0', 'pips', 'stop', eurusd({ side: 'sell' }))).toBe(1.097)
+    expect(levelText(1.095, 'pips', 'target', eurusd())).toBe('-50.0')
+    expect(parseLevel('-50.0', 'pips', 'target', eurusd())).toBe(1.095)
+    expect(levelText(1.095, 'percent', 'target', eurusd())).toBe('-0.50')
+    expect(parseLevel('-0.50', 'percent', 'target', eurusd())).toBeCloseTo(1.095, 9)
+    // At the entry: 0, either way.
+    expect(levelText(1.1, 'pips', 'stop', eurusd())).toBe('0.0')
+    expect(parseLevel('0.0', 'pips', 'stop', eurusd())).toBe(1.1)
+    expect(parseLevel('0', 'percent', 'stop', eurusd())).toBe(1.1)
   })
 
   test('reads back to the same price, on the side the role and side put it', () => {
@@ -111,6 +137,20 @@ describe('stepping a level', () => {
 
   test('never steps a distance to nothing', () => {
     expect(stepLevelText('0.5', 'pips', 'stop', -1, false, eurusd())).toBe('0.1')
+  })
+
+  test('a stop past the entry steps on the profit side: never over to the losing one', () => {
+    // The review's case: long from 1.10000, the stop trailed to 1.10300, + pressed.
+    const up = stepLevelText(levelText(1.103, 'pips', 'stop', eurusd()), 'pips', 'stop', 1, false, eurusd())
+    expect(up).toBe('-29.0')
+    expect(parseLevel(up, 'pips', 'stop', eurusd())).toBe(1.1029)
+    expect(stepLevelText('-30.0', 'pips', 'stop', -1, false, eurusd())).toBe('-31.0')
+    expect(stepLevelText('-0.5', 'pips', 'stop', 1, false, eurusd())).toBe('-0.1')
+    expect(stepLevelText('-0.30', 'percent', 'stop', 1, false, eurusd())).toBe('-0.20')
+    expect(parseLevel('-0.20', 'percent', 'stop', eurusd())).toBeCloseTo(1.102, 9)
+    // From the entry itself, either way.
+    expect(stepLevelText('0.0', 'pips', 'stop', 1, false, eurusd())).toBe('1.0')
+    expect(stepLevelText('0.0', 'pips', 'stop', -1, false, eurusd())).toBe('-1.0')
   })
 
   test('an empty field starts ten pips out, on the right side', () => {

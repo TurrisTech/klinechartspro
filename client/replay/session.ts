@@ -53,6 +53,9 @@ export interface AdvanceResult {
   /** What a run to the end of the data was looking for -- Next alert's alerts, or Run to
    * price's watches -- which is what a `none` stop found none of. Null for a Step or a Go to. */
   seeking: 'alerts' | 'watches' | null
+  /** Which read failed, for an `error` stop: the bars the walk was reading (it stopped on the
+   * last whole bar it had), or Next alert's search (it did not move). Absent otherwise. */
+  failed?: 'bars' | 'alerts'
 }
 
 /** Something that wants to see the walk as it happens: the walk's half (./walk.ts
@@ -148,6 +151,16 @@ export interface ReplayController {
   follow(): Promise<FollowOutcome>
   /** Keep walking this instrument, and drop the notice. */
   dismissFollow(): void
+  /** Why the replay is not being saved, or null while it is: the last save failed (it is tried
+   * again at the next change), or another tab saved it (`conflict`: nothing more is saved here,
+   * and the page has to be reloaded). Optional for a controller that saves nothing. */
+  readonly saveProblem?: SaveProblem | null
+}
+
+export interface SaveProblem {
+  kind: 'failed' | 'conflict'
+  /** What the controls say, in words. */
+  message: string
 }
 
 /** How a follow ended: the blob moved and the wall told to rebuild (`followed`); kept on the
@@ -210,6 +223,7 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
   walkedTo: number | null = null
   searchedTo: number | null = null
   lastStop: AdvanceResult | null = null
+  saveProblem: SaveProblem | null = null
   intervalsInUse: string[] = []
   readonly storedIntervals: readonly string[]
   readonly symbol: string
@@ -348,6 +362,11 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
     // While a follow is being made the account is about to be written for another instrument: an
     // order placed now would be left out of that blob, or keep the replay where it is.
     if (this.following) throw new ReplayRequestError(`The replay is moving to ${this.pending?.target.ticker ?? 'another instrument'}`)
+    // Nor while an advance runs. The walk takes the engine and the cursor on bar by bar while the
+    // chart still shows where it started: a market order would fill at a price nobody has seen, a
+    // stop placed now would never be walked (whether the walk feeds the engine is decided when it
+    // starts), and a run that is then taken back would take the order with it.
+    if (this.busy) throw new ReplayRequestError('The replay is moving. Wait for it to stop, or press Stop, then try again')
     let events: SimEvent[]
     try {
       events = fn()
@@ -403,9 +422,33 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
     // A watch placed or removed is persisted through here and must also re-render the controls
     // (it is what enables Next alert with no alert).
     this.controlsChanged()
+    // Another tab has saved this replay since this one read it: writing over that would throw
+    // away whatever was done there. Nothing more is saved from here; the controls say to reload.
+    if (this.saveProblem?.kind === 'conflict') return
     const state = this.toState()
     // Serialized: saves carry an optimistic rev, so two in flight would conflict.
-    this.saveChain = this.saveChain.then(() => this.opts.save(state)).catch((err) => console.warn('[replay] save failed', err))
+    this.saveChain = this.saveChain.then(() => this.opts.save(state)).then(
+      () => {
+        if (this.saveProblem === null) return
+        this.saveProblem = null
+        this.controlsChanged()
+      },
+      (err) => this.saveFailed(err)
+    )
+  }
+
+  /** A save the server refused or never answered: said in the controls until one lands. A 409
+   * is another tab's save, and ends saving here for good (`persist`). */
+  private saveFailed(err: unknown): void {
+    if (this.disposed) return
+    if (err instanceof OhlcvApiError && err.status === 409) {
+      console.warn('[replay] another tab saved this replay; no longer saving here', err)
+      this.saveProblem = { kind: 'conflict', message: 'This replay was changed in another tab. Reload the page to carry on from there: nothing done here is saved any more.' }
+    } else {
+      console.warn('[replay] save failed', err)
+      this.saveProblem = { kind: 'failed', message: 'Could not save the replay. It is tried again at your next change, or now with Save.' }
+    }
+    this.controlsChanged()
   }
 
   /** The last base bar that closed at or before `at`. Widens the probe when the window is
@@ -607,7 +650,19 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
     try {
       const target = targetOf(from, request, this.grid)
       const end = Math.min(target, this.opts.dataEnd())
-      const alert = options.alerts ? await this.findAlert(from, end) : null
+      // A read that fails is not an answer. A failed search is not "no alert ahead" -- that would
+      // send the run to the end of the data, or say there is nothing to find -- and a failed bar
+      // read mid-walk leaves the advance on the last whole bar it had. Either way it stops and says so.
+      let failed: AdvanceResult['failed'] | null = null
+      let alert: AlertOccurrence | null = null
+      if (options.alerts) {
+        try {
+          alert = await this.findAlert(from, end)
+        } catch (err) {
+          console.error('[replay] the alert search failed', err)
+          failed = 'alerts'
+        }
+      }
       const plan = planAdvance(from, { toEnd: true, end }, this.grid, alert)
       let reason: StopReason = plan.reason === 'alert' ? 'alert' : 'toEnd' in request || end < target ? 'end' : 'target'
       const stopAt = plan.reason === 'alert' ? this.alertStop(plan.stopAt, end) : plan.stopAt
@@ -653,25 +708,34 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
       // A run that may be taken back keeps what it would put back: the watches, and the account.
       const before = watchRun ? structuredClone(this.opts.observer?.toState() ?? []) : null
       const account = watchRun && fillable ? this.engine.toState() : null
-      if (cancelled || nowhere) {
-        // Neither walk nor seek: the cursor stays where it was.
-      } else if (levels.length > 0) {
-        trail.report = this.reporter()
-        await this.walker.skim(0, this.cursor, stopAt, levels, trail)
-        this.baseCache.seek(this.cursor)
+      const moving = failed === null && !cancelled && !nowhere
+      try {
+        if (!moving) {
+          // Neither walk nor seek: the cursor stays where it was.
+        } else if (levels.length > 0) {
+          trail.report = this.reporter()
+          await this.walker.skim(0, this.cursor, stopAt, levels, trail)
+        } else if (walked) {
+          trail.report = this.reporter()
+          await this.walker.walk(this.baseCache, stopAt, trail)
+        } else {
+          this.baseCache.seek(stopAt)
+          await this.quoteAt(stopAt)
+          this.opts.observer?.seeked()
+        }
+      } catch (err) {
+        // The walk moved the cursor -- and fed the engine -- bar by bar up to the read that failed
+        // (walk.ts puts the engine back to the last whole bar when a finer read fails inside one):
+        // the advance lands there, the way a Stop leaves it. A seek moved nothing.
+        console.error('[replay] a bar read failed: the advance stops where it got to', err)
+        failed = 'bars'
+      }
+      if ((moving && levels.length > 0) || failed === 'bars') this.baseCache.seek(this.cursor)
+      // What the walk saw. Untouched when it never ran (stopped before moving, or a seek).
+      if (walked) {
         observed = trail.observed
-        cancelled = trail.cancelled
+        cancelled = cancelled || trail.cancelled
         paused = trail.paused
-      } else if (walked) {
-        trail.report = this.reporter()
-        await this.walker.walk(this.baseCache, stopAt, trail)
-        observed = trail.observed
-        cancelled = trail.cancelled
-        paused = trail.paused
-      } else {
-        this.baseCache.seek(stopAt)
-        await this.quoteAt(stopAt)
-        this.opts.observer?.seeked()
       }
       // The walk is over, however it ended: from here the controls say why it stopped.
       this.walkedTo = null
@@ -679,6 +743,8 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
       // whole replay for nothing: a replay cannot step back. So it is taken back, as Next alert
       // with no alert ahead never moves (the user's rule, 2026-10-04): the cursor, the watches and
       // the account as they were. Nothing filled, so the account only ever took quotes.
+      // ...and so is one a failed read cut short: nothing had stopped it either, and landing it
+      // part way would spend that part of the replay on a run that found nothing.
       const takenBack = before !== null && !cancelled && !paused && observed.length === 0 && !nowhere
       if (takenBack) {
         this.cursor = from
@@ -691,7 +757,8 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
         const bar = toBidAsk(trail.last, this.symbol)
         this.engine.onQuote({ symbol: this.symbol, time: trail.last.end, bid: bar.bidClose, ask: bar.askClose })
       }
-      if (paused) reason = 'fill'
+      if (failed !== null) reason = 'error'
+      else if (paused) reason = 'fill'
       else if (cancelled) reason = 'cancel'
       else if (nowhere || takenBack) reason = 'none'
       else if (observed.length === 0) this.cursor = stopAt
@@ -700,7 +767,19 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
       // the Notification Center. Against `target` or `end` it is the more useful answer.
       else if (!(this.cursor === stopAt && reason === 'alert')) reason = 'watch'
       if (reason !== 'watch') observed = []
-      const result: AdvanceResult = { from, to: this.cursor, request, reason, alert: reason === 'alert' ? plan.alert : null, events, bars: consumed, walked, observed, seeking }
+      const result: AdvanceResult = {
+        from,
+        to: this.cursor,
+        request,
+        reason,
+        alert: reason === 'alert' ? plan.alert : null,
+        events,
+        bars: consumed,
+        walked,
+        observed,
+        seeking,
+        ...(failed !== null ? { failed } : {})
+      }
       this.lastStop = result
       this.rev++
       this.snapshot = this.buildSnapshot()
@@ -713,9 +792,13 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
       }
       // An advance that did not move (a cancel before the first bar, a Next alert with nowhere
       // to go) changed nothing the chart shows; telling it the clock moved would only make every
-      // plugin forget and refetch its forming bar.
-      if (this.cursor !== from) await this.opts.onAdvanced(result)
-      this.persist()
+      // plugin forget and refetch its forming bar. Saved whatever the chart made of it: the
+      // account and the cursor have moved either way.
+      try {
+        if (this.cursor !== from) await this.opts.onAdvanced(result)
+      } finally {
+        this.persist()
+      }
       return result
     } finally {
       this.busy = false
@@ -804,6 +887,8 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
         this.controlsChanged()
         return problem === null ? 'blocked' : 'refused'
       }
+      // A follow is a save: none is made over another tab's.
+      if (this.saveProblem?.kind === 'conflict') return stay('This replay was changed in another tab; reload the page')
       if (blocked(this.followBlockers)) return stay(null)
       pending.moving = true
       this.controlsChanged()
@@ -833,6 +918,11 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
       } catch (err) {
         console.error('[replay] could not save the follow', err)
         this.moved = false
+        // Another tab saved first: nothing is written over it, this blob or the old one.
+        if (err instanceof OhlcvApiError && err.status === 409) {
+          this.saveFailed(err)
+          return stay('This replay was changed in another tab; reload the page')
+        }
         // The blob may or may not have landed: write this instrument's back, so it is the one a
         // reload finds either way.
         this.persist()
@@ -900,7 +990,8 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
   }
 
   /** The alert Next alert runs to, searched ahead of the cursor. A Stop press is heard between
-   * the search's chunks, and its progress is reported the way a walk's is. */
+   * the search's chunks, and its progress is reported the way a walk's is. Rejects when the
+   * search failed: that is no answer, and must not read as "nothing ahead". */
   private async findAlert(from: number, end: number): Promise<AlertOccurrence | null> {
     const book = this.opts.alerts
     if (!book || book.count() === 0) return null
@@ -916,9 +1007,6 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
           this.controlsChanged('walk')
         }
       })
-    } catch (err) {
-      console.error('[replay] the alert search failed', err)
-      return null
     } finally {
       this.searchedTo = null
     }

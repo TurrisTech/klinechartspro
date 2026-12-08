@@ -40,16 +40,55 @@ export function tradeActionsView(trade: SimTrade, ctx: PricingContext, armed: st
   }
 }
 
+/** The requests on their way, per session: the trades a close or a reverse has been sent for. */
+const sending = new WeakMap<TradingSession, Set<string>>()
+
+/** `send`, unless a request under the same `key` is still on its way on `session` -- a double click
+ * with one-click trading, Confirm pressed twice, the same trade closed from the pane and from the
+ * popup at once -- when nothing is sent and the answer is null. */
+export function onceAtATime<T>(session: TradingSession, key: string, send: () => Promise<T>): Promise<T> | null {
+  let keys = sending.get(session)
+  if (!keys) {
+    keys = new Set()
+    sending.set(session, keys)
+  }
+  if (keys.has(key)) return null
+  const held = keys
+  held.add(key)
+  const done = (): void => {
+    held.delete(key)
+  }
+  let request: Promise<T>
+  try {
+    request = send()
+  } catch (err) {
+    done()
+    return Promise.reject(err)
+  }
+  request.then(done, done)
+  return request
+}
+
+/** Close a trade -- `units` of it, or all -- unless a close or a reverse of it is on its way. */
+export function closeOnce(session: TradingSession, tradeId: string, units?: number): Promise<void> {
+  return onceAtATime(session, `trade:${tradeId}`, () => session.closeTrade(tradeId, units)) ?? Promise.resolve()
+}
+
 /** Close `fraction` of a trade (the whole of it at 1). */
 export function closeFraction(session: TradingSession, trade: SimTrade, fraction: number, ctx: PricingContext): Promise<void> {
   const units = fractionUnits(trade.units, fraction, ctx)
   if (units === null) return Promise.reject(new Error('Too small to split'))
-  return session.closeTrade(trade.id, units < trade.units ? units : undefined)
+  return closeOnce(session, trade.id, units < trade.units ? units : undefined)
 }
 
 /** Reverse a trade: the opposite market order FIRST, then the close -- so a refused order leaves
- * the trade as it was rather than leaving the user flat. Returns what happened, for a flash. */
-export async function reverseTrade(session: TradingSession, trade: SimTrade, ctx: PricingContext): Promise<string> {
+ * the trade as it was rather than leaving the user flat. Returns what happened, for a flash; null
+ * when a close or a reverse of it was already on its way, and nothing was sent. */
+export function reverseTrade(session: TradingSession, trade: SimTrade, ctx: PricingContext): Promise<string | null> {
+  return onceAtATime(session, `trade:${trade.id}`, () => reverseNow(session, trade, ctx)) ?? Promise.resolve(null)
+}
+
+async function reverseNow(session: TradingSession, trade: SimTrade, ctx: PricingContext): Promise<string> {
   const plan = reverseOrder(trade, ctx.quote, ctx.info.precision)
   if (!plan) throw new Error('No price yet to reverse at')
   // The trail, the breakeven and the milestones are distances from the entry: they carry across

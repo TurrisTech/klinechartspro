@@ -94,6 +94,10 @@ export interface OrderFields {
   breakeven: { trigger: string; lock: string }
   notify: string
   note: string
+  /** The size as typed, while it is not one the way of sizing takes ('', 0, 'abc', 150 %): the
+   * size slot fails with why, and nothing is sent -- the size stored before it is NOT what is
+   * meant. Absent or null: the stored size (prefs) is the size. */
+  sizeText?: string | null
 }
 
 /** What an order is planned against: its instrument, quote and pricing, the stored choices,
@@ -187,6 +191,8 @@ export function planOrder(fields: OrderFields, market: OrderMarket): OrderPlan {
 
   const mode = usableSizeMode(prefs, info)
   const protect = protectModeFor(prefs, ctx)
+  const typedSize = fields.sizeText == null ? null : sizeEntryProblem(fields.sizeText, mode)
+  if (typedSize !== null) fail('size', typedSize)
   const level = (role: LevelRole, units: number | null): number | undefined => {
     try {
       return parseLevel(role === 'stop' ? fields.stopLoss : fields.takeProfit, protect, role, { side, entry, units, ctx }) ?? undefined
@@ -203,7 +209,7 @@ export function planOrder(fields: OrderFields, market: OrderMarket): OrderPlan {
     stop = level('stop', null)
     if (stop === undefined) {
       if (!problems.stop) fail('size', 'Sizing by risk needs a stop loss')
-    } else if (entry !== null) {
+    } else if (entry !== null && typedSize === null) {
       if (quoteToAccountRate(ctx) === null) fail('size', noRate)
       else {
         const sized = mode === 'risk' ? unitsForRisk(prefs.riskPercent, entry, stop, ctx) : unitsForRiskAmount(prefs.riskAmount, entry, stop, ctx)
@@ -217,9 +223,12 @@ export function planOrder(fields: OrderFields, market: OrderMarket): OrderPlan {
     else if (mode === 'lots') sized = Math.round(prefs.lots * LOT * 10 ** info.unitsPrecision) / 10 ** info.unitsPrecision
     else if (mode === 'notional') sized = unitsForNotional(prefs.notional, ctx)
     else sized = unitsForMarginPercent(prefs.marginPercent, ctx)
-    if (sized === null) {
+    if (typedSize !== null) {
+      // Said above: the size typed is not one, and the stored one is not what was meant.
+    } else if (sized === null) {
       if (quote) fail('size', noRate)
     } else if (sized <= 0) fail('size', 'Too small for a single unit')
+    else if (mode === 'units' && !onUnitGrid(sized, info.unitsPrecision)) fail('size', wholeUnits(info.unitsPrecision))
     else units = sized
     stop = level('stop', units)
   }
@@ -343,9 +352,29 @@ export function entryAt(side: SimSide, price: number, quote: SimQuote | undefine
 
 /** A typed size, or null when it is not one this way of sizing takes. */
 export function enteredSize(text: string, mode: SizeMode): number | null {
+  return sizeEntryProblem(text, mode) === null ? Number(text) : null
+}
+
+/** Why a typed size is not one this way of sizing takes, in words, or null when it is. */
+export function sizeEntryProblem(text: string, mode: SizeMode): string | null {
   const spec = SIZE_SPECS[mode]
+  if (text.trim() === '') return 'Type a size'
   const n = Number(text)
-  return n > 0 && n <= (spec.max ?? Number.POSITIVE_INFINITY) ? n : null
+  if (!Number.isFinite(n)) return 'The size must be a number'
+  if (n <= 0) return 'The size must be more than 0'
+  if (spec.max !== undefined && n > spec.max) return `At most ${spec.max}${spec.unit('')}`
+  return null
+}
+
+/** Whether `units` is a size the instrument trades: whole units at precision 0 (OANDA forex),
+ * else steps of 10^-precision. */
+function onUnitGrid(units: number, precision: number): boolean {
+  const scaled = units * 10 ** precision
+  return Math.abs(scaled - Math.round(scaled)) < 1e-9 * Math.max(1, Math.abs(scaled))
+}
+
+function wholeUnits(precision: number): string {
+  return precision === 0 ? 'Whole units only' : `Units in steps of ${10 ** -precision}`
 }
 
 /** The stored size one step on, snapped to the step's grid so 10,250 steps to 11,000 and back to

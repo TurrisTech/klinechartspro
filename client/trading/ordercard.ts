@@ -437,7 +437,7 @@ class WorkingLevel {
             return { text: `${ratio}R`, title: `Put the target at ${ratio}× the stop's distance`, refusal, active: at !== null && at === price }
           })
     this.field.update({
-      text: price !== null ? levelText(price, this.mode, w.basis) : '',
+      text: price !== null ? levelText(price, this.mode, this.role, w.basis) : '',
       placeholder: 'none',
       unit: this.mode,
       unitRefusals: unitRefusals(ctx),

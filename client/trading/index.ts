@@ -48,11 +48,12 @@ export function mountPaperTrading(chartPro: KLineChartPro, container: HTMLElemen
 
   // Load the account and bring the active instrument in at once, so the ticket has a quote
   // and the overlays draw whatever is already open. The panel shows a connecting state until
-  // the load resolves.
-  void session.load().then(() => {
+  // the load resolves -- or, when it fails, why, with a retry; whichever load lands does this.
+  session.onLoaded(() => {
     void session.watch(dock.activeKey()).catch(() => {})
     dock.overlays.update(session.snapshot)
   })
+  session.retry()
 
   return {
     toggle: () => dock.toggle(),

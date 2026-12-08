@@ -79,7 +79,11 @@ export interface SimTrade extends SimManagement {
   closedAt: number | null
   closePrice: number | null
   closeReason: 'manual' | 'stop_loss' | 'take_profit' | 'flatten' | null
+  /** In the instrument's QUOTE currency; the balance moved by it times `closeRate`. */
   realizedPnl: number | null
+  /** The quote-to-account rate the close was booked at: null on an open trade, and on one closed
+   * with no rate to be had (booked unconverted) or before the engine converted (2026-12-08). */
+  closeRate?: number | null
   label: string | null
   /** What placed the current stop loss when it was not the user: the trail or the breakeven. */
   stopMovedBy?: 'trail' | 'breakeven' | null
@@ -121,6 +125,9 @@ export interface SimEvent {
 export interface SimAnswer {
   session: SimSnapshot
   events: SimEvent[]
+  /** On a mutating call: false when the server applied the change but could not store it (its
+   * database was down). The change is live; the next change stores the whole session. */
+  saved?: boolean
   order?: SimOrder
   trade?: SimTrade
 }

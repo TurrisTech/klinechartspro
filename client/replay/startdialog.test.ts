@@ -50,7 +50,9 @@ describe('the start dialog', () => {
       latest,
       grid: over.grid ?? FX_GRID,
       pickOnChart: over.pickOnChart,
-      onStart: (choice) => starts.push(choice)
+      onStart: (choice) => {
+        starts.push(choice)
+      }
     })
     const root = document.querySelector('.wd-replay-dialog') as HTMLElement
     const inputs = (type: string): HTMLInputElement[] => [...root.querySelectorAll(`input[type="${type}"]`)] as HTMLInputElement[]
@@ -305,7 +307,9 @@ describe('the start dialog: past sessions', () => {
       stored: ['1m', '1h', '1D'],
       latest: JULY,
       grid: FX_GRID,
-      onStart: (choice) => starts.push(choice),
+      onStart: (choice) => {
+        starts.push(choice)
+      },
       sessions: {
         load: () => Promise.resolve(rows),
         resume: (s) => {

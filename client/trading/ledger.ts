@@ -55,19 +55,29 @@ export function balancesBefore(snapshot: Pick<SimSnapshot, 'trades' | 'account'>
   let running = snapshot.account.balance
   const closed = closedTrades(snapshot)
   for (let i = closed.length - 1; i >= 0; i--) {
-    running -= closed[i].realizedPnl ?? 0
+    running -= bookedAmount(closed[i])
     out.set(closed[i].id, running)
   }
   return out
 }
 
-/** A closed trade's realised P&L in the account currency, where its own close says the rate:
- * the account IS the quote (1:1), IS the base (at the close price), or the ticker names no
- * currency (the engine books it in the account's). A cross has no rate of its own at the time it
- * closed, so it gets none -- the open-trade rule (metrics.ts) borrows a held quote, which is a
- * rate for NOW, not for then. */
+/** What a closed trade moved the balance by: its realised P&L at the rate the engine booked it at
+ * (`closeRate`), or as it stands where the close had none -- unconverted, which is also how every
+ * trade closed before the engine converted (2026-12-08) was booked. Exactly the engine's step, so
+ * a balance walked back by it lands on the balance before the close. */
+export function bookedAmount(trade: SimTrade): number {
+  return (trade.realizedPnl ?? 0) * (trade.closeRate ?? 1)
+}
+
+/** A closed trade's realised P&L in the account currency: at the rate the engine booked it at
+ * (`closeRate`). A trade closed with no rate, or before the engine converted, falls back on what
+ * its own close says: the account IS the quote (1:1), IS the base (at the close price), or the
+ * ticker names no currency (the engine books it in the account's). A cross has no rate of its own
+ * at the time it closed, so it gets none -- the open-trade rule (metrics.ts) borrows a held quote,
+ * which is a rate for NOW, not for then. */
 export function realisedInAccount(trade: SimTrade, account: Pick<SimAccount, 'currency'>): number | null {
   if (trade.realizedPnl === null) return null
+  if (trade.closeRate !== undefined && trade.closeRate !== null) return trade.realizedPnl * trade.closeRate
   const pair = pairCurrencies(trade.symbol)
   if (!pair || pair.quote === account.currency) return trade.realizedPnl
   if (pair.base === account.currency && trade.closePrice !== null && trade.closePrice > 0) {
@@ -99,7 +109,7 @@ export function balanceSeries(snapshot: Pick<SimSnapshot, 'trades' | 'account'>,
   let j = closed.length - 1
   for (let i = times.length - 1; i >= 0; i--) {
     while (j >= 0 && (closed[j].closedAt as number) > times[i]) {
-      running -= closed[j].realizedPnl ?? 0
+      running -= bookedAmount(closed[j])
       j--
     }
     out[i] = running
@@ -112,10 +122,20 @@ export function openAt(trade: SimTrade, t: number): boolean {
   return trade.openedAt <= t && (trade.closedAt === null || trade.closedAt > t)
 }
 
-/** A trade's worth at a mark, as the engine books it: the move times the units, in the quote
- * currency, summed into the balance without conversion. */
+/** A trade's worth at a mark: the move times the units, in the quote currency. */
 export function markToMarket(trade: SimTrade, mark: number): number {
   return (trade.side === 'buy' ? mark - trade.entryPrice : trade.entryPrice - mark) * trade.units
+}
+
+/** `markToMarket` in the account currency, as the engine converts an open trade: 1:1 when the
+ * account is the quote (or the ticker names no currency), over the mark itself when it is the
+ * base. A cross needs another pair's price at that instant, which a past mark does not carry, so
+ * it is left unconverted -- the one approximation left in a past equity figure. */
+export function markInAccount(trade: SimTrade, mark: number, currency: string): number {
+  const amount = markToMarket(trade, mark)
+  const pair = pairCurrencies(trade.symbol)
+  if (pair && pair.quote !== currency && pair.base === currency && mark > 0) return amount / mark
+  return amount
 }
 
 /** Where an instrument stood at an instant: the close of the last bar that had closed by then,
@@ -143,7 +163,7 @@ export function equitySeries(
       if (!openAt(trade, t)) continue
       const mark = markAt(trade.symbol, t)
       if (mark === null) unmarked += 1
-      else equity += markToMarket(trade, mark)
+      else equity += markInAccount(trade, mark, snapshot.account.currency)
     }
     return { equity, unmarked }
   })

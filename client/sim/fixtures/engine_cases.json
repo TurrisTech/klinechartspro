@@ -136,7 +136,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      },
      {
       "id": "t4",
@@ -156,7 +157,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -302,7 +304,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -433,7 +436,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      },
      {
       "id": "t3",
@@ -453,7 +457,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -658,7 +663,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -768,7 +774,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -935,7 +942,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      },
      {
       "id": "t4",
@@ -955,7 +963,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -1088,7 +1097,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      },
      {
       "id": "t4",
@@ -1108,7 +1118,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -1465,7 +1476,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -1583,7 +1595,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -1699,7 +1712,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -1817,7 +1831,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -1973,7 +1988,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -2136,7 +2152,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -2273,7 +2290,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      },
      {
       "id": "t4",
@@ -2293,7 +2311,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -2428,7 +2447,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      },
      {
       "id": "t4",
@@ -2448,7 +2468,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -2555,7 +2576,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -2662,7 +2684,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -2790,7 +2813,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -2905,7 +2929,594 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "an entry inside a bar does not take its take profit at the bar's open",
+   "setup": {
+    "balance": 10000
+   },
+   "feed": [
+    {
+     "quote": {
+      "t": 1,
+      "bid": 1.105
+     }
+    },
+    {
+     "submit": {
+      "side": "buy",
+      "type": "limit",
+      "units": 1000,
+      "price": 1.1,
+      "takeProfit": 1.104
+     }
+    },
+    {
+     "bar": {
+      "t": 60000,
+      "o": 1.105,
+      "h": 1.1055,
+      "l": 1.099,
+      "c": 1.0995
+     },
+     "expect": {
+      "events": [
+       {
+        "kind": "fill",
+        "price": 1.1
+       }
+      ]
+     }
+    },
+    {
+     "bar": {
+      "t": 120000,
+      "o": 1.0995,
+      "h": 1.1045,
+      "l": 1.099,
+      "c": 1.103
+     },
+     "expect": {
+      "events": [
+       {
+        "kind": "close",
+        "reason": "take_profit",
+        "price": 1.104
+       }
+      ]
+     }
+    },
+    {
+     "assert": {
+      "balance": 10004.0
+     }
+    }
+   ],
+   "expect": [
+    {
+     "kind": "fill",
+     "time": 60000,
+     "orderId": "o1",
+     "tradeId": "t2",
+     "price": 1.1,
+     "reason": null
+    },
+    {
+     "kind": "close",
+     "time": 120000,
+     "orderId": null,
+     "tradeId": "t2",
+     "price": 1.104,
+     "reason": "take_profit"
+    }
+   ],
+   "finalState": {
+    "balance": 10004.0,
+    "clock": 180000,
+    "orders": [
+     {
+      "id": "o1",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "type": "limit",
+      "units": 1000,
+      "price": 1.1,
+      "stopLoss": null,
+      "takeProfit": 1.104,
+      "status": "filled",
+      "createdAt": 1,
+      "filledAt": 60000,
+      "fillPrice": 1.1,
+      "tradeId": "t2",
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": []
+     }
+    ],
+    "trades": [
+     {
+      "id": "t2",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "units": 1000,
+      "entryPrice": 1.1,
+      "openedAt": 60000,
+      "orderId": "o1",
+      "stopLoss": null,
+      "takeProfit": 1.104,
+      "closedAt": 120000,
+      "closePrice": 1.104,
+      "closeReason": "take_profit",
+      "realizedPnl": 4.0000000000000036,
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": [],
+      "stopMovedBy": null,
+      "closeRate": 1.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "an entry inside a bar is stopped at its stop loss, never at the bar's open",
+   "setup": {
+    "balance": 10000
+   },
+   "feed": [
+    {
+     "quote": {
+      "t": 1,
+      "bid": 1.105
+     }
+    },
+    {
+     "submit": {
+      "side": "buy",
+      "type": "stop",
+      "units": 1000,
+      "price": 1.11,
+      "stopLoss": 1.107
+     }
+    },
+    {
+     "bar": {
+      "t": 60000,
+      "o": 1.105,
+      "h": 1.111,
+      "l": 1.1045,
+      "c": 1.1105
+     },
+     "expect": {
+      "events": [
+       {
+        "kind": "fill",
+        "price": 1.11
+       },
+       {
+        "kind": "close",
+        "reason": "stop_loss",
+        "price": 1.107
+       }
+      ]
+     }
+    },
+    {
+     "assert": {
+      "balance": 9997.0
+     }
+    }
+   ],
+   "expect": [
+    {
+     "kind": "fill",
+     "time": 60000,
+     "orderId": "o1",
+     "tradeId": "t2",
+     "price": 1.11,
+     "reason": null
+    },
+    {
+     "kind": "close",
+     "time": 60000,
+     "orderId": null,
+     "tradeId": "t2",
+     "price": 1.107,
+     "reason": "stop_loss"
+    }
+   ],
+   "finalState": {
+    "balance": 9997.0,
+    "clock": 120000,
+    "orders": [
+     {
+      "id": "o1",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "type": "stop",
+      "units": 1000,
+      "price": 1.11,
+      "stopLoss": 1.107,
+      "takeProfit": null,
+      "status": "filled",
+      "createdAt": 1,
+      "filledAt": 60000,
+      "fillPrice": 1.11,
+      "tradeId": "t2",
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": []
+     }
+    ],
+    "trades": [
+     {
+      "id": "t2",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "units": 1000,
+      "entryPrice": 1.11,
+      "openedAt": 60000,
+      "orderId": "o1",
+      "stopLoss": 1.107,
+      "takeProfit": null,
+      "closedAt": 60000,
+      "closePrice": 1.107,
+      "closeReason": "stop_loss",
+      "realizedPnl": -3.0000000000001137,
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": [],
+      "stopMovedBy": null,
+      "closeRate": 1.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "a bar opening beyond a long's take profit takes it at the open, though the bar then reaches the stop",
+   "setup": {
+    "balance": 10000
+   },
+   "feed": [
+    {
+     "quote": {
+      "t": 1,
+      "bid": 1.105
+     }
+    },
+    {
+     "submit": {
+      "side": "buy",
+      "type": "market",
+      "units": 1000,
+      "stopLoss": 1.1,
+      "takeProfit": 1.106
+     },
+     "expect": {
+      "order": {
+       "fillPrice": 1.1052
+      }
+     }
+    },
+    {
+     "bar": {
+      "t": 60000,
+      "o": 1.108,
+      "h": 1.1085,
+      "l": 1.099,
+      "c": 1.0995
+     },
+     "expect": {
+      "events": [
+       {
+        "kind": "close",
+        "reason": "take_profit",
+        "price": 1.108
+       }
+      ]
+     }
+    },
+    {
+     "assert": {
+      "balance": 10002.8
+     }
+    }
+   ],
+   "expect": [
+    {
+     "kind": "fill",
+     "time": 1,
+     "orderId": "o1",
+     "tradeId": "t2",
+     "price": 1.1052,
+     "reason": null
+    },
+    {
+     "kind": "close",
+     "time": 60000,
+     "orderId": null,
+     "tradeId": "t2",
+     "price": 1.108,
+     "reason": "take_profit"
+    }
+   ],
+   "finalState": {
+    "balance": 10002.8,
+    "clock": 120000,
+    "orders": [
+     {
+      "id": "o1",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "type": "market",
+      "units": 1000,
+      "price": null,
+      "stopLoss": 1.1,
+      "takeProfit": 1.106,
+      "status": "filled",
+      "createdAt": 1,
+      "filledAt": 1,
+      "fillPrice": 1.1052,
+      "tradeId": "t2",
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": []
+     }
+    ],
+    "trades": [
+     {
+      "id": "t2",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "units": 1000,
+      "entryPrice": 1.1052,
+      "openedAt": 1,
+      "orderId": "o1",
+      "stopLoss": 1.1,
+      "takeProfit": 1.106,
+      "closedAt": 60000,
+      "closePrice": 1.108,
+      "closeReason": "take_profit",
+      "realizedPnl": 2.8000000000001357,
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": [],
+      "stopMovedBy": null,
+      "closeRate": 1.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "a bar opening beyond a short's take profit takes it at the open, though the bar then reaches the stop",
+   "setup": {
+    "balance": 10000
+   },
+   "feed": [
+    {
+     "quote": {
+      "t": 1,
+      "bid": 1.105
+     }
+    },
+    {
+     "submit": {
+      "side": "sell",
+      "type": "market",
+      "units": 1000,
+      "stopLoss": 1.11,
+      "takeProfit": 1.1
+     },
+     "expect": {
+      "order": {
+       "fillPrice": 1.105
+      }
+     }
+    },
+    {
+     "bar": {
+      "t": 60000,
+      "o": 1.097,
+      "h": 1.112,
+      "l": 1.096,
+      "c": 1.111
+     },
+     "expect": {
+      "events": [
+       {
+        "kind": "close",
+        "reason": "take_profit",
+        "price": 1.0972
+       }
+      ]
+     }
+    },
+    {
+     "assert": {
+      "balance": 10007.8
+     }
+    }
+   ],
+   "expect": [
+    {
+     "kind": "fill",
+     "time": 1,
+     "orderId": "o1",
+     "tradeId": "t2",
+     "price": 1.105,
+     "reason": null
+    },
+    {
+     "kind": "close",
+     "time": 60000,
+     "orderId": null,
+     "tradeId": "t2",
+     "price": 1.0972,
+     "reason": "take_profit"
+    }
+   ],
+   "finalState": {
+    "balance": 10007.8,
+    "clock": 120000,
+    "orders": [
+     {
+      "id": "o1",
+      "symbol": "oanda:EUR_USD",
+      "side": "sell",
+      "type": "market",
+      "units": 1000,
+      "price": null,
+      "stopLoss": 1.11,
+      "takeProfit": 1.1,
+      "status": "filled",
+      "createdAt": 1,
+      "filledAt": 1,
+      "fillPrice": 1.105,
+      "tradeId": "t2",
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": []
+     }
+    ],
+    "trades": [
+     {
+      "id": "t2",
+      "symbol": "oanda:EUR_USD",
+      "side": "sell",
+      "units": 1000,
+      "entryPrice": 1.105,
+      "openedAt": 1,
+      "orderId": "o1",
+      "stopLoss": 1.11,
+      "takeProfit": 1.1,
+      "closedAt": 60000,
+      "closePrice": 1.0972,
+      "closeReason": "take_profit",
+      "realizedPnl": 7.800000000000029,
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": [],
+      "stopMovedBy": null,
+      "closeRate": 1.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "a bar opening beyond the stop loss stops it at the open, though the bar then reaches the target",
+   "setup": {
+    "balance": 10000
+   },
+   "feed": [
+    {
+     "quote": {
+      "t": 1,
+      "bid": 1.105
+     }
+    },
+    {
+     "submit": {
+      "side": "buy",
+      "type": "market",
+      "units": 1000,
+      "stopLoss": 1.1,
+      "takeProfit": 1.11
+     }
+    },
+    {
+     "bar": {
+      "t": 60000,
+      "o": 1.098,
+      "h": 1.115,
+      "l": 1.097,
+      "c": 1.112
+     },
+     "expect": {
+      "events": [
+       {
+        "kind": "close",
+        "reason": "stop_loss",
+        "price": 1.098
+       }
+      ]
+     }
+    }
+   ],
+   "expect": [
+    {
+     "kind": "fill",
+     "time": 1,
+     "orderId": "o1",
+     "tradeId": "t2",
+     "price": 1.1052,
+     "reason": null
+    },
+    {
+     "kind": "close",
+     "time": 60000,
+     "orderId": null,
+     "tradeId": "t2",
+     "price": 1.098,
+     "reason": "stop_loss"
+    }
+   ],
+   "finalState": {
+    "balance": 9992.8,
+    "clock": 120000,
+    "orders": [
+     {
+      "id": "o1",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "type": "market",
+      "units": 1000,
+      "price": null,
+      "stopLoss": 1.1,
+      "takeProfit": 1.11,
+      "status": "filled",
+      "createdAt": 1,
+      "filledAt": 1,
+      "fillPrice": 1.1052,
+      "tradeId": "t2",
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": []
+     }
+    ],
+    "trades": [
+     {
+      "id": "t2",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "units": 1000,
+      "entryPrice": 1.1052,
+      "openedAt": 1,
+      "orderId": "o1",
+      "stopLoss": 1.1,
+      "takeProfit": 1.11,
+      "closedAt": 60000,
+      "closePrice": 1.098,
+      "closeReason": "stop_loss",
+      "realizedPnl": -7.199999999999873,
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": [],
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -3012,7 +3623,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -3120,7 +3732,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -3232,7 +3845,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -3472,7 +4086,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -3617,7 +4232,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -3731,7 +4347,7 @@
     }
    ],
    "finalState": {
-    "balance": 9979.999999999989,
+    "balance": 9999.866675554962,
     "clock": 2,
     "orders": [
      {
@@ -3811,7 +4427,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      },
      {
       "id": "t4",
@@ -3831,7 +4448,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 0.006666222251849877
      }
     ]
    }
@@ -3927,7 +4545,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -4064,7 +4683,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": 1.0
      }
     ]
    }
@@ -4260,7 +4880,8 @@
       },
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": "trail"
+      "stopMovedBy": "trail",
+      "closeRate": 1.0
      }
     ]
    }
@@ -4418,7 +5039,8 @@
       },
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": "trail"
+      "stopMovedBy": "trail",
+      "closeRate": 1.0
      }
     ]
    }
@@ -4568,7 +5190,8 @@
       },
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": "trail"
+      "stopMovedBy": "trail",
+      "closeRate": null
      }
     ]
    }
@@ -4729,7 +5352,8 @@
       },
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": "trail"
+      "stopMovedBy": "trail",
+      "closeRate": null
      }
     ]
    }
@@ -4882,7 +5506,8 @@
       },
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": "trail"
+      "stopMovedBy": "trail",
+      "closeRate": null
      }
     ]
    }
@@ -5012,7 +5637,8 @@
       },
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": "trail"
+      "stopMovedBy": "trail",
+      "closeRate": 1.0
      }
     ]
    }
@@ -5162,7 +5788,8 @@
        "done": true
       },
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -5274,7 +5901,8 @@
        "done": true
       },
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -5501,7 +6129,8 @@
         "price": 1.0996000000000001
        }
       ],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -5631,7 +6260,8 @@
         "price": 1.199
        }
       ],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -5808,7 +6438,8 @@
         "price": 1.1022
        }
       ],
-      "stopMovedBy": "trail"
+      "stopMovedBy": "trail",
+      "closeRate": 1.0
      }
     ]
    }
@@ -5949,7 +6580,8 @@
         "price": null
        }
       ],
-      "stopMovedBy": "trail"
+      "stopMovedBy": "trail",
+      "closeRate": null
      }
     ]
    }
@@ -6089,7 +6721,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": "trail"
+      "stopMovedBy": "trail",
+      "closeRate": null
      }
     ]
    }
@@ -6223,7 +6856,8 @@
       "trailingStop": null,
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": null
+      "stopMovedBy": null,
+      "closeRate": null
      }
     ]
    }
@@ -6508,7 +7142,8 @@
       },
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": "trail"
+      "stopMovedBy": "trail",
+      "closeRate": null
      },
      {
       "id": "t3",
@@ -6533,9 +7168,651 @@
       },
       "breakeven": null,
       "milestones": [],
-      "stopMovedBy": "trail"
+      "stopMovedBy": "trail",
+      "closeRate": 1.0
      }
     ]
+   }
+  },
+  {
+   "name": "a trade quoted in the account's base currency is booked at one over its own mid",
+   "setup": {
+    "balance": 10000,
+    "currency": "USD"
+   },
+   "feed": [
+    {
+     "quote": {
+      "symbol": "oanda:USD_JPY",
+      "t": 1,
+      "bid": 150.0,
+      "ask": 150.02
+     }
+    },
+    {
+     "submit": {
+      "symbol": "oanda:USD_JPY",
+      "side": "buy",
+      "type": "market",
+      "units": 10000
+     },
+     "expect": {
+      "order": {
+       "fillPrice": 150.02
+      }
+     }
+    },
+    {
+     "quote": {
+      "symbol": "oanda:USD_JPY",
+      "t": 2,
+      "bid": 151.0,
+      "ask": 151.02
+     }
+    },
+    {
+     "assert": {
+      "unrealizedPnl": 64.89636447917289,
+      "equity": 10064.896364479173
+     }
+    },
+    {
+     "closeTrade": {
+      "id": "t2"
+     },
+     "expect": {
+      "events": [
+       {
+        "kind": "close",
+        "reason": "manual",
+        "price": 151.0
+       }
+      ]
+     }
+    },
+    {
+     "assert": {
+      "balance": 10064.896364479173,
+      "trades": {
+       "t2": {
+        "realizedPnl": 9799.999999999898,
+        "closeRate": 0.006622078008078936
+       }
+      }
+     }
+    }
+   ],
+   "expect": [
+    {
+     "kind": "fill",
+     "time": 1,
+     "orderId": "o1",
+     "tradeId": "t2",
+     "price": 150.02,
+     "reason": null
+    },
+    {
+     "kind": "close",
+     "time": 2,
+     "orderId": null,
+     "tradeId": "t2",
+     "price": 151.0,
+     "reason": "manual"
+    }
+   ],
+   "finalState": {
+    "balance": 10064.896364479173,
+    "clock": 2,
+    "orders": [
+     {
+      "id": "o1",
+      "symbol": "oanda:USD_JPY",
+      "side": "buy",
+      "type": "market",
+      "units": 10000,
+      "price": null,
+      "stopLoss": null,
+      "takeProfit": null,
+      "status": "filled",
+      "createdAt": 1,
+      "filledAt": 1,
+      "fillPrice": 150.02,
+      "tradeId": "t2",
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": []
+     }
+    ],
+    "trades": [
+     {
+      "id": "t2",
+      "symbol": "oanda:USD_JPY",
+      "side": "buy",
+      "units": 10000,
+      "entryPrice": 150.02,
+      "openedAt": 1,
+      "orderId": "o1",
+      "stopLoss": null,
+      "takeProfit": null,
+      "closedAt": 2,
+      "closePrice": 151.0,
+      "closeReason": "manual",
+      "realizedPnl": 9799.999999999898,
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": [],
+      "stopMovedBy": null,
+      "closeRate": 0.006622078008078936
+     }
+    ]
+   }
+  },
+  {
+   "name": "a cross is booked through a quote that joins its currencies to the account's",
+   "setup": {
+    "balance": 10000,
+    "currency": "USD"
+   },
+   "feed": [
+    {
+     "quote": {
+      "symbol": "oanda:GBP_USD",
+      "t": 1,
+      "bid": 1.25,
+      "ask": 1.2502
+     }
+    },
+    {
+     "quote": {
+      "symbol": "oanda:EUR_GBP",
+      "t": 1,
+      "bid": 0.85,
+      "ask": 0.8502
+     }
+    },
+    {
+     "submit": {
+      "symbol": "oanda:EUR_GBP",
+      "side": "sell",
+      "type": "market",
+      "units": 10000
+     },
+     "expect": {
+      "order": {
+       "fillPrice": 0.85
+      }
+     }
+    },
+    {
+     "quote": {
+      "symbol": "oanda:EUR_GBP",
+      "t": 2,
+      "bid": 0.845,
+      "ask": 0.8452
+     }
+    },
+    {
+     "closeTrade": {
+      "id": "t2"
+     }
+    },
+    {
+     "assert": {
+      "balance": 10060.0048,
+      "trades": {
+       "t2": {
+        "realizedPnl": 48.00000000000026,
+        "closeRate": 1.2501
+       }
+      }
+     }
+    }
+   ],
+   "expect": [
+    {
+     "kind": "fill",
+     "time": 1,
+     "orderId": "o1",
+     "tradeId": "t2",
+     "price": 0.85,
+     "reason": null
+    },
+    {
+     "kind": "close",
+     "time": 2,
+     "orderId": null,
+     "tradeId": "t2",
+     "price": 0.8452,
+     "reason": "manual"
+    }
+   ],
+   "finalState": {
+    "balance": 10060.0048,
+    "clock": 2,
+    "orders": [
+     {
+      "id": "o1",
+      "symbol": "oanda:EUR_GBP",
+      "side": "sell",
+      "type": "market",
+      "units": 10000,
+      "price": null,
+      "stopLoss": null,
+      "takeProfit": null,
+      "status": "filled",
+      "createdAt": 1,
+      "filledAt": 1,
+      "fillPrice": 0.85,
+      "tradeId": "t2",
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": []
+     }
+    ],
+    "trades": [
+     {
+      "id": "t2",
+      "symbol": "oanda:EUR_GBP",
+      "side": "sell",
+      "units": 10000,
+      "entryPrice": 0.85,
+      "openedAt": 1,
+      "orderId": "o1",
+      "stopLoss": null,
+      "takeProfit": null,
+      "closedAt": 2,
+      "closePrice": 0.8452,
+      "closeReason": "manual",
+      "realizedPnl": 48.00000000000026,
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": [],
+      "stopMovedBy": null,
+      "closeRate": 1.2501
+     }
+    ]
+   }
+  },
+  {
+   "name": "with no quote to convert by, the P&L is booked unconverted and the trade has no rate",
+   "setup": {
+    "balance": 10000,
+    "currency": "USD"
+   },
+   "feed": [
+    {
+     "quote": {
+      "symbol": "oanda:EUR_GBP",
+      "t": 1,
+      "bid": 0.85,
+      "ask": 0.8502
+     }
+    },
+    {
+     "submit": {
+      "symbol": "oanda:EUR_GBP",
+      "side": "buy",
+      "type": "market",
+      "units": 10000
+     }
+    },
+    {
+     "quote": {
+      "symbol": "oanda:EUR_GBP",
+      "t": 2,
+      "bid": 0.86,
+      "ask": 0.8602
+     }
+    },
+    {
+     "closeTrade": {
+      "id": "t2"
+     }
+    },
+    {
+     "assert": {
+      "balance": 10098.0,
+      "trades": {
+       "t2": {
+        "closeRate": null
+       }
+      }
+     }
+    }
+   ],
+   "expect": [
+    {
+     "kind": "fill",
+     "time": 1,
+     "orderId": "o1",
+     "tradeId": "t2",
+     "price": 0.8502,
+     "reason": null
+    },
+    {
+     "kind": "close",
+     "time": 2,
+     "orderId": null,
+     "tradeId": "t2",
+     "price": 0.86,
+     "reason": "manual"
+    }
+   ],
+   "finalState": {
+    "balance": 10098.0,
+    "clock": 2,
+    "orders": [
+     {
+      "id": "o1",
+      "symbol": "oanda:EUR_GBP",
+      "side": "buy",
+      "type": "market",
+      "units": 10000,
+      "price": null,
+      "stopLoss": null,
+      "takeProfit": null,
+      "status": "filled",
+      "createdAt": 1,
+      "filledAt": 1,
+      "fillPrice": 0.8502,
+      "tradeId": "t2",
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": []
+     }
+    ],
+    "trades": [
+     {
+      "id": "t2",
+      "symbol": "oanda:EUR_GBP",
+      "side": "buy",
+      "units": 10000,
+      "entryPrice": 0.8502,
+      "openedAt": 1,
+      "orderId": "o1",
+      "stopLoss": null,
+      "takeProfit": null,
+      "closedAt": 2,
+      "closePrice": 0.86,
+      "closeReason": "manual",
+      "realizedPnl": 98.00000000000031,
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": [],
+      "stopMovedBy": null,
+      "closeRate": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "a trade quoted in the account currency is booked at a rate of one",
+   "setup": {
+    "balance": 10000,
+    "currency": "USD"
+   },
+   "feed": [
+    {
+     "quote": {
+      "t": 1,
+      "bid": 1.1
+     }
+    },
+    {
+     "submit": {
+      "side": "buy",
+      "type": "market",
+      "units": 1000
+     }
+    },
+    {
+     "quote": {
+      "t": 2,
+      "bid": 1.101
+     }
+    },
+    {
+     "closeTrade": {
+      "id": "t2"
+     }
+    },
+    {
+     "assert": {
+      "trades": {
+       "t2": {
+        "closeRate": 1
+       }
+      }
+     }
+    }
+   ],
+   "expect": [
+    {
+     "kind": "fill",
+     "time": 1,
+     "orderId": "o1",
+     "tradeId": "t2",
+     "price": 1.1002,
+     "reason": null
+    },
+    {
+     "kind": "close",
+     "time": 2,
+     "orderId": null,
+     "tradeId": "t2",
+     "price": 1.101,
+     "reason": "manual"
+    }
+   ],
+   "finalState": {
+    "balance": 10000.8,
+    "clock": 2,
+    "orders": [
+     {
+      "id": "o1",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "type": "market",
+      "units": 1000,
+      "price": null,
+      "stopLoss": null,
+      "takeProfit": null,
+      "status": "filled",
+      "createdAt": 1,
+      "filledAt": 1,
+      "fillPrice": 1.1002,
+      "tradeId": "t2",
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": []
+     }
+    ],
+    "trades": [
+     {
+      "id": "t2",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "units": 1000,
+      "entryPrice": 1.1002,
+      "openedAt": 1,
+      "orderId": "o1",
+      "stopLoss": null,
+      "takeProfit": null,
+      "closedAt": 2,
+      "closePrice": 1.101,
+      "closeReason": "manual",
+      "realizedPnl": 0.7999999999999119,
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": [],
+      "stopMovedBy": null,
+      "closeRate": 1.0
+     }
+    ]
+   }
+  },
+  {
+   "name": "closing more units than a trade holds is refused",
+   "setup": {
+    "balance": 10000
+   },
+   "feed": [
+    {
+     "quote": {
+      "t": 1,
+      "bid": 1.1
+     }
+    },
+    {
+     "submit": {
+      "side": "buy",
+      "type": "market",
+      "units": 1000
+     }
+    },
+    {
+     "closeTrade": {
+      "id": "t2",
+      "units": 2000
+     },
+     "error": "has only"
+    },
+    {
+     "assert": {
+      "openTrades": 1
+     }
+    }
+   ],
+   "expect": [
+    {
+     "kind": "fill",
+     "time": 1,
+     "orderId": "o1",
+     "tradeId": "t2",
+     "price": 1.1002,
+     "reason": null
+    }
+   ],
+   "finalState": {
+    "balance": 10000.0,
+    "clock": 1,
+    "orders": [
+     {
+      "id": "o1",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "type": "market",
+      "units": 1000,
+      "price": null,
+      "stopLoss": null,
+      "takeProfit": null,
+      "status": "filled",
+      "createdAt": 1,
+      "filledAt": 1,
+      "fillPrice": 1.1002,
+      "tradeId": "t2",
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": []
+     }
+    ],
+    "trades": [
+     {
+      "id": "t2",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "units": 1000,
+      "entryPrice": 1.1002,
+      "openedAt": 1,
+      "orderId": "o1",
+      "stopLoss": null,
+      "takeProfit": null,
+      "closedAt": null,
+      "closePrice": null,
+      "closeReason": null,
+      "realizedPnl": null,
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": [],
+      "stopMovedBy": null,
+      "closeRate": null
+     }
+    ]
+   }
+  },
+  {
+   "name": "an amended order's price must be a positive number",
+   "setup": {
+    "balance": 10000
+   },
+   "feed": [
+    {
+     "quote": {
+      "t": 1,
+      "bid": 1.1
+     }
+    },
+    {
+     "submit": {
+      "side": "buy",
+      "type": "limit",
+      "units": 1000,
+      "price": 1.09
+     }
+    },
+    {
+     "modifyOrder": {
+      "id": "o1",
+      "price": -5
+     },
+     "error": "needs a price"
+    },
+    {
+     "assert": {
+      "orders": {
+       "o1": {
+        "price": 1.09
+       }
+      }
+     }
+    }
+   ],
+   "expect": [],
+   "finalState": {
+    "balance": 10000.0,
+    "clock": 1,
+    "orders": [
+     {
+      "id": "o1",
+      "symbol": "oanda:EUR_USD",
+      "side": "buy",
+      "type": "limit",
+      "units": 1000,
+      "price": 1.09,
+      "stopLoss": null,
+      "takeProfit": null,
+      "status": "pending",
+      "createdAt": 1,
+      "filledAt": null,
+      "fillPrice": null,
+      "tradeId": null,
+      "label": null,
+      "trailingStop": null,
+      "breakeven": null,
+      "milestones": []
+     }
+    ],
+    "trades": []
    }
   }
  ]

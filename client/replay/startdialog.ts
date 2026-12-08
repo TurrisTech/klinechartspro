@@ -40,7 +40,9 @@ interface StartDialogOptions extends StartDialogBase {
    * while it runs and gets the bar's close back, or null when the pick was cancelled. Absent,
    * there is no "On chart" button. */
   pickOnChart?: (done: (startAt: number | null) => void) => void
-  onStart: (choice: { startAt: number; balance: number; base: string }) => void
+  /** Make the replay. A promise keeps the dialog open, Start reading Starting…, until it settles:
+   * resolved, the dialog closes; rejected, it stays, says why and Start can be pressed again. */
+  onStart: (choice: { startAt: number; balance: number; base: string }) => void | Promise<void>
   /** This owner's past replays, for the Sessions tab. Absent, the dialog has no tabs. */
   sessions?: SessionsSource
 }
@@ -323,8 +325,11 @@ function mountStartForm(newPane: HTMLElement, options: StartDialogOptions, dialo
   newPane.appendChild(baseField)
 
   const actions = el('div', 'wd-replay-dialog-actions')
+  // A start in flight: a second press would make a second replay.
+  let starting = false
   const cancel = button('kc-button kc-button-outline', 'Cancel', () => dialog.close())
   const start = button('kc-button kc-button-primary', 'Start', () => {
+    if (starting) return
     const check = validate()
     if (!check.ok) return
     const startAt = fromLocalInputValue(startInput.value)
@@ -337,8 +342,27 @@ function mountStartForm(newPane: HTMLElement, options: StartDialogOptions, dialo
       baseError.textContent = 'Balance must be positive'
       return
     }
-    options.onStart({ startAt: Math.min(startAt, options.latest), balance, base: basePicker.value })
-    dialog.close()
+    const started = options.onStart({ startAt: Math.min(startAt, options.latest), balance, base: basePicker.value })
+    if (!(started instanceof Promise)) {
+      dialog.close()
+      return
+    }
+    // Made on the server first: the dialog stays until that has worked, so a failure is said
+    // here, with the choice still filled in, rather than nowhere.
+    starting = true
+    start.disabled = true
+    start.textContent = 'Starting…'
+    baseError.textContent = ''
+    started.then(
+      () => dialog.close(),
+      (err: unknown) => {
+        console.error('[replay] could not start', err)
+        starting = false
+        start.textContent = 'Start'
+        validate()
+        baseError.textContent = `Could not start the replay${err instanceof Error && err.message ? ` (${err.message})` : ''}. Try again.`
+      }
+    )
   })
   actions.append(cancel, start)
   newPane.appendChild(actions)
