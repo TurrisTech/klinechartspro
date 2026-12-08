@@ -2,7 +2,7 @@ import type { SimOrder, SimSnapshot, SimTrade } from './api'
 import { formatDuration, formatLots, formatMoney, formatShare, formatPrice, formatUnits, formatUnitsShort, moveText } from './format'
 import { closeReasonWords, managementRows } from './exits'
 import type { InstrumentInfo } from './instrument'
-import { balancesBefore, closedShareOfBalance } from './ledger'
+import { balancesBefore, bookedAmount, closedShareOfBalance, realisedInAccount } from './ledger'
 import { amountText, type LevelBasis, levelReadout } from './levels'
 import { orderFigures, outcome, type PricingContext, pricingContext, sizeFigures, tradeFigures } from './metrics'
 import { formatInstant } from '../time/format'
@@ -37,6 +37,39 @@ interface PositionStats {
 }
 
 export type Inspected = { kind: 'trade'; trade: SimTrade } | { kind: 'order'; order: SimOrder }
+
+// -- counting trades ------------------------------------------------------------------------------
+
+/** One closed position, as a trade is counted: every part of it taken together. A partial close
+ * splits a part off the position (sim/engine.ts `split`) under the position's own order id, so a
+ * winner closed in quarters is four records and one trade. */
+export interface ClosedPosition {
+  parts: SimTrade[]
+  /** Its parts' amounts together (`amount` of `closedPositions`). */
+  pnl: number
+  /** When its last part closed. */
+  closedAt: number
+}
+
+/** The closed positions among `trades`, oldest close first: the parts of one (the same order id)
+ * as one, and only once none of it is still open -- a position partly closed is an open trade
+ * yet. What a win rate, an average win or a count of trades is over; a total (realised P&L, the
+ * balance curve) is over the parts, which each moved the balance. `amount` is what a part counts
+ * for: its realised P&L unless the caller says otherwise. */
+export function closedPositions(trades: readonly SimTrade[], amount: (part: SimTrade) => number = bookedAmount): ClosedPosition[] {
+  const key = (t: SimTrade): string => t.orderId || t.id
+  const stillOpen = new Set(trades.filter((t) => t.closedAt === null).map(key))
+  const groups = new Map<string, SimTrade[]>()
+  for (const t of trades) {
+    if (t.closedAt === null || stillOpen.has(key(t))) continue
+    const parts = groups.get(key(t))
+    if (parts) parts.push(t)
+    else groups.set(key(t), [t])
+  }
+  return [...groups.values()]
+    .map((parts) => ({ parts, pnl: parts.reduce((sum, part) => sum + amount(part), 0), closedAt: Math.max(...parts.map((part) => part.closedAt ?? 0)) }))
+    .sort((a, b) => a.closedAt - b.closedAt)
+}
 
 /** The trade or order `id` names in the snapshot, open, pending or closed. */
 export function findInspected(snapshot: SimSnapshot, id: string): Inspected | null {
@@ -111,7 +144,11 @@ export function positionStats(item: Inspected, snapshot: SimSnapshot, info: Inst
   const title = `${trade.side === 'buy' ? 'Long' : 'Short'} ${formatUnitsShort(trade.units)} ${tickerOf(key)}`
   if (trade.closedAt !== null) {
     const exit = trade.closePrice !== null ? outcome(trade.side, trade.units, trade.entryPrice, trade.closePrice, ctx) : null
-    const pnl = trade.realizedPnl ?? exit?.amount ?? null
+    // In the account currency where it converts (the engine's own rate, or the close's); in the
+    // quote currency where it does not -- and labelled as whichever it is.
+    const inAccount = realisedInAccount(trade, snapshot.account)
+    const pnl = inAccount ?? trade.realizedPnl ?? exit?.amount ?? null
+    const pnlCurrency = inAccount !== null ? snapshot.account.currency : ctx.currencies.quote
     const reason = closeReasonWords(trade)
     const rows: StatRow[] = [
       { label: 'Entry', value: formatPrice(trade.entryPrice, info.precision) },
@@ -132,7 +169,7 @@ export function positionStats(item: Inspected, snapshot: SimSnapshot, info: Inst
       kind: 'closed',
       title,
       side: trade.side,
-      headline: { text: `${pnl !== null ? formatMoney(pnl, ctx.currencies.quote) : '—'} realised`, tone: tone(pnl) },
+      headline: { text: `${pnl !== null ? formatMoney(pnl, pnlCurrency) : '—'} realised`, tone: tone(pnl) },
       rows
     }
   }

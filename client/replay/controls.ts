@@ -6,7 +6,7 @@ import { formatClock, zoneName } from '../time/format'
 import { DEFAULT_PLAY_DELAY_MS, PLAY_DELAYS_MS, ReplayPlayer } from './player'
 import { replayResults, resultHeadline, resultRows } from './results'
 import { describeQuiet, hhmm, localZone, parseHhmm, type QuietSetting } from './quiet'
-import type { AdvanceResult, ReplayController } from './session'
+import type { AdvanceResult, ReplayController, SaveProblem } from './session'
 import { createSessionList, type SessionList, type SessionsSource } from './sessionlist'
 import { describeStep, forgetStep, parseStep, readSavedSteps, rememberStep, sameStep, type StepSetting, stepKey } from './steps'
 import type { SimTrade } from '../trading/api'
@@ -110,6 +110,8 @@ interface ReplayControlsOptions {
   quiet?: QuietHoursControl
   /** Injected by the tests: the wait between two played steps. */
   sleep?: (ms: number) => Promise<void>
+  /** Injected by the tests: what Reload does when another tab has saved the replay. */
+  reload?: () => void
   /** How long an advance runs before the controls show it (BUSY_REVEAL_MS). The tests pass 0. */
   busyRevealMs?: number
 }
@@ -242,7 +244,20 @@ export function createReplayControls(options: ReplayControlsOptions): ReplayCont
       return
     }
     player.pause()
-    void controller.step().then((r) => r && options.onStop?.(r))
+    void controller.step().then(landed, failedToMove)
+  }
+
+  /** An advance that landed: the panel shows what it stopped for. */
+  function landed(result: AdvanceResult | null): void {
+    if (result) options.onStop?.(result)
+  }
+
+  /** An advance that rejected rather than stopping with a reason (a failed read is a reason, an
+   * `error` stop): said, and the controls drawn again from where the replay is. */
+  function failedToMove(err: unknown): void {
+    console.error('[replay] the advance failed', err)
+    flash(win.element, 'Something went wrong moving the replay. Try again.')
+    render()
   }
 
   /** Next alert, or Stop while its own run is showing: the button pressed most stops what it
@@ -259,7 +274,7 @@ export function createReplayControls(options: ReplayControlsOptions): ReplayCont
     nextRunning = true
     void controller
       .nextAlert()
-      .then((r) => r && options.onStop?.(r))
+      .then(landed, failedToMove)
       .finally(() => {
         nextRunning = false
         render()
@@ -354,6 +369,8 @@ export function createReplayControls(options: ReplayControlsOptions): ReplayCont
     body.append(renderNext(), renderTransport())
     const notice = controller.followNotice
     if (notice) body.appendChild(renderFollowNotice(notice))
+    const unsaved = controller.saveProblem
+    if (unsaved) body.appendChild(renderSaveProblem(unsaved))
     body.appendChild(renderToggles())
     if (panel === 'goto') body.appendChild(renderGoTo())
     if (panel === 'settings') body.appendChild(renderSettings())
@@ -693,7 +710,7 @@ export function createReplayControls(options: ReplayControlsOptions): ReplayCont
     const note = el('div', 'wd-replay-muted wd-replay-quiet-note')
     note.textContent = setting.from === setting.to
       ? 'From and to are the same time, so nothing is silenced.'
-      : 'Alerts and price watches that trigger in these hours do not stop the replay or ring: Next alert runs on to the first one outside them, and an alert set to fire once is still armed when they end. Orders, stops, take profits, "Notify at" and the Go to stop price still stop it.'
+      : 'Alerts, price watches and a trade’s "Notify at" that trigger in these hours do not stop the replay or ring: Next alert runs on to the first one outside them, and an alert set to fire once is still armed when they end. Orders filling, stop losses, take profits and the Go to stop price still stop it.'
     box.appendChild(note)
     return box
   }
@@ -734,6 +751,27 @@ export function createReplayControls(options: ReplayControlsOptions): ReplayCont
     keep.title = `Keep walking ${walked}`
     actions.append(follow, keep)
     box.appendChild(actions)
+    return box
+  }
+
+  /** The replay is not being saved: why, and what to do -- Save to try again, or Reload when
+   * another tab has saved it since (nothing more is saved here then). */
+  function renderSaveProblem(problem: SaveProblem): HTMLElement {
+    const box = el('div', 'wd-replay-notice is-error wd-replay-save-problem')
+    box.setAttribute('role', 'alert')
+    const text = el('div', 'wd-replay-notice-text')
+    text.textContent = problem.message
+    const actions = el('div', 'wd-replay-notice-actions')
+    if (problem.kind === 'conflict') {
+      const reload = button('kc-button kc-button-outline wd-replay-reload', 'Reload', () => (options.reload ?? (() => window.location.reload()))())
+      reload.title = 'Reload the page: the replay opens as the other tab left it'
+      actions.appendChild(reload)
+    } else {
+      const retry = button('kc-button kc-button-outline wd-replay-save-now', 'Save', () => controller.persist())
+      retry.title = 'Try saving the replay again now'
+      actions.appendChild(retry)
+    }
+    box.append(text, actions)
     return box
   }
 
@@ -870,7 +908,7 @@ export function createReplayControls(options: ReplayControlsOptions): ReplayCont
       return
     }
     player.pause()
-    void controller.goTo(at).then((r) => r && options.onStop?.(r))
+    void controller.goTo(at).then(landed, failedToMove)
   }
 
   function renderGoTo(): HTMLElement {
@@ -979,7 +1017,7 @@ export function createReplayControls(options: ReplayControlsOptions): ReplayCont
     const run = button('kc-button kc-button-outline wd-replay-run', 'Run', () => {
       if (controller.busy) return
       player.pause()
-      void controller.runToWatch().then((r) => r && options.onStop?.(r))
+      void controller.runToWatch().then(landed, failedToMove)
     })
     run.disabled = busy || controller.armedStops === 0
     run.title =
@@ -1174,6 +1212,12 @@ function describeStop(result: AdvanceResult, zone: string, timeframes: readonly 
         : 'Stopped by you before the first bar'
     case 'end':
       return 'End of data'
+    case 'error':
+      // A read failed. Nothing was lost: the replay is where the line says, and a press tries again.
+      if (result.failed === 'alerts') return 'Could not look for the next alert, so the replay did not move. Try again.'
+      return result.to === result.from
+        ? 'Could not load the bars, so the replay did not move. Try again.'
+        : `Could not load the bars after ${formatClock(result.to, zone)}, so the replay stopped there. Try again.`
     default:
       // What was asked for, which is what happened. Not the bars walked: whether the engine
       // walked them or seeked over the span (nothing working could fill) is the replay's

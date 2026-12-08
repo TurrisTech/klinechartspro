@@ -87,6 +87,28 @@ describe('replayResults', () => {
     expect(r.maxDrawdown).toEqual({ amount: 0, pct: 0 })
   })
 
+  test('a position closed in parts is one trade: a winner closed in quarters and a loser are two, half won', () => {
+    // The parts of one position share its order id (sim/engine.ts `split`).
+    const quarter = (id: string, at: number): SimTrade => ({ ...trade(id, 25, at), orderId: 'oA', units: 2_500 })
+    const trades = [quarter('1', T0 + H), quarter('2', T0 + 2 * H), quarter('3', T0 + 3 * H), quarter('4', T0 + 4 * H), trade('5', -40, T0 + 5 * H)]
+    const r = replayResults(snapshot(trades, 10_060), T0, T0 + 6 * H)
+    expect([r.closed, r.closes, r.wins, r.losses, r.winRate]).toEqual([2, 5, 1, 1, 50])
+    expect([r.avgWin, r.avgLoss, r.best, r.worst, r.expectancy]).toEqual([100, -40, 100, -40, 30])
+    expect(r.profitFactor).toBe(2.5)
+    // The totals are every close's: nothing is lost or counted twice.
+    expect(r.realised).toBe(60)
+    expect(r.net).toBe(60)
+    expect(Object.fromEntries(resultRows(r).map((row) => [row.label, row.value])).Closed).toBe('2 · 5 closes')
+  })
+
+  test('a position partly closed is still an open trade: its closes are realised, not yet a trade', () => {
+    const part: SimTrade = { ...trade('2', 30, T0 + H), orderId: 'oA', units: 5_000 }
+    const rest: SimTrade = { ...trade('1', null, null), orderId: 'oA', units: 5_000 }
+    const r = replayResults(snapshot([rest, part], 10_030, 10), T0, T0 + 2 * H)
+    expect([r.closed, r.closes, r.open, r.winRate]).toEqual([0, 1, 1, null])
+    expect(r.realised).toBe(30)
+  })
+
   test('an open trade counts in the net and the open figure, never in the closed split', () => {
     const r = replayResults(snapshot([trade('1', 40, T0 + H), trade('2', null, null)], 10_040, -15), T0, T0 + 2 * H)
     expect([r.closed, r.open, r.unrealised]).toEqual([1, 1, -15])

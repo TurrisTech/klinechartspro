@@ -154,6 +154,23 @@ describe('ReplayAlerts look-ahead', () => {
     expect(search.calls).toHaveLength(before + 1)
   })
 
+  test('a search that fails is no answer: a press waiting on it is told, the look-ahead says nothing, and the next press searches again', async () => {
+    const { replay, search } = book([5 * H])
+    const found = search.next.bind(search)
+    let down = true
+    search.next = async (a, after, until, options) => {
+      if (down) throw new Error('network down')
+      return found(a, after, until, options)
+    }
+    // A look-ahead that failed is only a press that will search for itself.
+    expect(await replay.prefetch(0, 100 * H)).toBeNull()
+    // A press joining a search that then fails is told so -- never "nothing ahead".
+    replay.prefetch(0, 100 * H)
+    await expect(replay.next(0, 100 * H, progress())).rejects.toThrow('network down')
+    down = false
+    expect((await replay.next(0, 100 * H, progress()))?.effective).toBe(5 * H)
+  })
+
   test('it keeps ALERTS_AHEAD triggers found ahead of the cursor, topped up after each press', async () => {
     const { ALERTS_AHEAD } = await import('./alerts')
     const { replay, search } = book(Array.from({ length: 12 }, (_, k) => (k + 1) * H))

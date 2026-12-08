@@ -50,6 +50,13 @@ class FakeServer {
   sessionFails: number | null = null
   /** `/instrument` knows no instrument: none has market hours unless a pane already shows it. */
   noInstruments = false
+  /** How long a `PUT .../state` takes to land, in ms: a save still in flight. */
+  putDelay = 0
+  /** Replays made by `POST /sim/sessions`, and those deleted. */
+  created: string[] = []
+  removed: string[] = []
+  /** A new replay's opening blob is refused, as by a server in trouble. */
+  newStateFails = false
   constructor(public blob: ReplayState) {}
 
   readonly fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -64,7 +71,22 @@ class FakeServer {
       const others = Object.entries(this.others).map(([id, state]) => ({ ...this.session(), id, rev: 1, symbols: [state.symbol], state }))
       return json({ sessions: [this.session(), ...others] })
     }
+    if (url.pathname.endsWith('/sim/sessions') && method === 'POST') {
+      const id = `new${this.created.length + 1}`
+      this.created.push(id)
+      return json({ session: { ...this.session(), id, rev: 1, state: null }, events: [] })
+    }
+    const made = this.created.find((id) => url.pathname.endsWith(`/sim/sessions/${id}`) || url.pathname.endsWith(`/sim/sessions/${id}/state`))
+    if (made && method === 'DELETE') {
+      this.removed.push(made)
+      return new Response(null, { status: 204 })
+    }
+    if (made && method === 'PUT') {
+      if (this.newStateFails) return json({ code: 'internal', detail: 'the database is down' }, 500)
+      return json({ session: { ...this.session(), id: made, rev: 2 }, events: [] })
+    }
     if (url.pathname.endsWith('/sim/sessions/s1/state') && method === 'PUT') {
+      if (this.putDelay > 0) await new Promise((resolve) => setTimeout(resolve, this.putDelay))
       const body = JSON.parse(String(init?.body)) as { rev: number; state: ReplayState }
       if (this.conflict || body.rev !== this.rev) {
         this.conflict = false
@@ -244,15 +266,44 @@ describe('mountBarReplay following the active pane', () => {
     expect(again.rebuilds).toEqual([])
   })
 
-  test('a stale rev (another tab saved) still writes the blob the follow rebuilds from', async () => {
+  test('a stale rev (another tab saved): nothing is written over it, nothing rebuilt, and the controls say to reload', async () => {
+    const { PRICE_SOURCE, priceCondition } = await import('../watch/types')
     const server = new FakeServer(blob())
     const m = await mount(server)
     mounted.push(m)
+    const writes = server.puts.length
     server.conflict = true
     m.controller.symbolChanged('p1', m.w.setSymbol('EURUSD'))
-    await until(() => m.rebuilds.length > 0)
-    expect(m.rebuilds.length).toBe(1)
-    expect(server.blob.symbol).toBe('oanda:EURUSD')
+    await until(() => document.querySelector('.wd-replay-save-problem') !== null)
+    expect(m.rebuilds).toEqual([])
+    expect(server.puts.length).toBe(writes)
+    expect(server.blob.symbol).toBe(WALKED)
+    expect(document.querySelector('.wd-replay-save-problem')?.textContent).toContain('This replay was changed in another tab')
+    expect(document.querySelector('.wd-replay-notice-text')?.textContent).toContain('reload the page')
+    // Nothing more is sent from this tab: a watch placed now is not written over the other tab's.
+    const rev = server.rev
+    await m.controller.watches.store.create({ source: PRICE_SOURCE, target: WALKED, condition: priceCondition(0.9), name: 'EURGBP 0.9' })
+    await new Promise((resolve) => setTimeout(resolve, 20))
+    expect(server.rev).toBe(rev)
+    expect(server.puts.length).toBe(writes)
+  })
+
+  test('a rebuild into the same replay waits for the last save, so its own first save is not taken for another tab\'s', async () => {
+    const { PRICE_SOURCE, priceCondition } = await import('../watch/types')
+    const server = new FakeServer(blob())
+    const m = await mount(server)
+    server.putDelay = 30
+    const writes = server.puts.length
+    // A save still in flight when the wall is rebuilt (a workspace switch, Revert).
+    await m.controller.watches.store.create({ source: PRICE_SOURCE, target: WALKED, condition: priceCondition(0.9), name: 'EURGBP 0.9' })
+    m.controller.teardown()
+    const again = await mount(server)
+    mounted.push(again)
+    server.putDelay = 0
+    await again.controller.watches.store.create({ source: PRICE_SOURCE, target: WALKED, condition: priceCondition(0.95), name: 'EURGBP 0.95' })
+    await until(() => server.puts.length >= writes + 2)
+    expect(server.puts.length).toBe(writes + 2)
+    expect(document.querySelector('.wd-replay-save-problem')).toBeNull()
   })
 
   test('a save landing after Exit does not put the page back into the replay', async () => {
@@ -465,6 +516,40 @@ describe('switching to another replay from inside one (the controls\' Sessions p
     expect(m.w.moved).toEqual([])
     expect(m.rebuilds.length).toBe(1)
     expect(JSON.parse(window.sessionStorage.getItem('wd.replay.intent') ?? 'null')).toEqual({ sessionId: 's2', cursor: OTHER_CURSOR })
+  })
+})
+
+describe('starting a replay', () => {
+  test('one the server will not save is removed again, and the dialog stays to say so', async () => {
+    const { startReplayFlow } = await import('./index')
+    const server = new FakeServer(blob())
+    server.newStateFails = true
+    globalThis.fetch = server.fetch
+    resetInstrumentConfigCache()
+    const w = wall('EURGBP')
+    const rebuilds: number[] = []
+    const anchor = document.createElement('div')
+    document.body.appendChild(anchor)
+    await startReplayFlow(w.chartPro, anchor, () => rebuilds.push(1))
+    const start = [...document.querySelectorAll<HTMLButtonElement>('.wd-replay-dialog button')].find((b) => b.textContent === 'Start') as HTMLButtonElement
+    start.click()
+    await until(() => server.removed.length > 0 && start.textContent === 'Start')
+    // Made, refused its opening blob, and deleted: no replay left that cannot be opened.
+    expect(server.created).toEqual(['new1'])
+    expect(server.removed).toEqual(['new1'])
+    expect(rebuilds).toEqual([])
+    expect(window.sessionStorage.getItem('wd.replay.intent')).toBeNull()
+    // The dialog is still open, says why, and can be pressed again.
+    expect(document.querySelector('.wd-replay-dialog')).not.toBeNull()
+    const said = [...document.querySelectorAll('.wd-replay-dialog-error')].map((e) => e.textContent).filter(Boolean)
+    expect(said).toEqual(['Could not start the replay (the database is down). Try again.'])
+    expect(start.disabled).toBe(false)
+    server.newStateFails = false
+    start.click()
+    await until(() => rebuilds.length > 0)
+    expect(rebuilds).toEqual([1])
+    expect(server.created).toEqual(['new1', 'new2'])
+    expect(document.querySelector('.wd-replay-dialog')).toBeNull()
   })
 })
 

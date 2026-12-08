@@ -1,7 +1,7 @@
 import type { SimSnapshot } from '../trading/api'
 import { formatDuration, formatMoney, formatShare } from '../trading/format'
-import { maxDrawdown } from '../trading/ledger'
-import type { StatRow, StatTone } from '../trading/stats'
+import { bookedAmount, maxDrawdown } from '../trading/ledger'
+import { closedPositions, type StatRow, type StatTone } from '../trading/stats'
 
 // PURE. How a replay session has gone, worked out from its snapshot: the closed trades' realised
 // P&L, the open ones' marked-to-market, and the curve the closes draw. The replay is practice,
@@ -9,6 +9,11 @@ import type { StatRow, StatTone } from '../trading/stats'
 // to. Drawn by the controls' Results panel (controls.ts) through the trading kit's FigureList.
 //
 // Every figure is in the account's own currency, as the engine keeps balance and realised P&L.
+//
+// A TRADE is a position: a winner closed in quarters is one trade, not four (trading/stats.ts
+// `closedPositions`), and it is counted once all of it has closed. The win rate, the averages,
+// best and worst, the profit factor and the expectancy are over those; the totals -- realised P&L,
+// the drawdown along the balance -- are over every close, each of which moved the balance.
 
 export interface ReplayResults {
   currency: string
@@ -19,8 +24,12 @@ export interface ReplayResults {
   netPct: number | null
   realised: number
   unrealised: number
-  /** Closed trades, and how they split. A trade closed at exactly zero is neither. */
+  /** Closed trades -- positions, however many closes each took -- and how they split. A trade
+   * closed at exactly zero is neither. */
   closed: number
+  /** The closes those took, and any part of a position still open: more than `closed` when a
+   * position was closed in parts. */
+  closes: number
   wins: number
   losses: number
   winRate: number | null
@@ -28,7 +37,7 @@ export interface ReplayResults {
   avgLoss: number | null
   /** Gross profit over gross loss: Infinity with wins and no loss, null with no closed trade. */
   profitFactor: number | null
-  /** Realised P&L per closed trade. */
+  /** P&L per closed trade. */
   expectancy: number | null
   best: number | null
   worst: number | null
@@ -44,15 +53,20 @@ export interface ReplayResults {
 
 export function replayResults(snapshot: SimSnapshot, startedAt: number, cursor: number): ReplayResults {
   const { account } = snapshot
-  const closed = snapshot.trades.filter((t) => t.closedAt !== null).sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0))
-  const pnls = closed.map((t) => t.realizedPnl ?? 0)
+  // What one close counts for: what it moved the balance by, in the account currency (the engine
+  // books it at the close's rate; a close from before that was booked as it stood).
+  const amount = bookedAmount
+  const closes = snapshot.trades.filter((t) => t.closedAt !== null).sort((a, b) => (a.closedAt ?? 0) - (b.closedAt ?? 0))
+  const closesPnl = closes.map(amount)
+  const positions = closedPositions(snapshot.trades, amount)
+  const pnls = positions.map((p) => p.pnl)
   const wins = pnls.filter((p) => p > 0)
   const losses = pnls.filter((p) => p < 0)
   const grossWin = sum(wins)
   const grossLoss = -sum(losses)
-  const realised = sum(pnls)
+  const realised = sum(closesPnl)
 
-  const drawdown = maxDrawdown(account.initialBalance, pnls)
+  const drawdown = maxDrawdown(account.initialBalance, closesPnl)
 
   const net = account.equity - account.initialBalance
   return {
@@ -63,18 +77,19 @@ export function replayResults(snapshot: SimSnapshot, startedAt: number, cursor: 
     netPct: account.initialBalance > 0 ? (net / account.initialBalance) * 100 : null,
     realised,
     unrealised: account.unrealizedPnl,
-    closed: closed.length,
+    closed: positions.length,
+    closes: closes.length,
     wins: wins.length,
     losses: losses.length,
-    winRate: closed.length > 0 ? (wins.length / closed.length) * 100 : null,
+    winRate: positions.length > 0 ? (wins.length / positions.length) * 100 : null,
     avgWin: wins.length > 0 ? grossWin / wins.length : null,
     avgLoss: losses.length > 0 ? -grossLoss / losses.length : null,
-    profitFactor: closed.length === 0 ? null : grossLoss > 0 ? grossWin / grossLoss : wins.length > 0 ? Number.POSITIVE_INFINITY : null,
-    expectancy: closed.length > 0 ? realised / closed.length : null,
+    profitFactor: positions.length === 0 ? null : grossLoss > 0 ? grossWin / grossLoss : wins.length > 0 ? Number.POSITIVE_INFINITY : null,
+    expectancy: positions.length > 0 ? sum(pnls) / positions.length : null,
     best: pnls.length > 0 ? Math.max(...pnls) : null,
     worst: pnls.length > 0 ? Math.min(...pnls) : null,
     maxDrawdown: drawdown && { amount: drawdown.amount, pct: drawdown.fraction * 100 },
-    open: snapshot.trades.length - closed.length,
+    open: snapshot.trades.length - closes.length,
     span: Math.max(0, cursor - startedAt)
   }
 }
@@ -93,7 +108,7 @@ export function resultRows(r: ReplayResults): StatRow[] {
   const replayed: StatRow = { label: 'Replayed', value: formatDuration(r.span) }
   if (r.closed === 0) return [open, replayed]
   return [
-    { label: 'Closed', value: String(r.closed) },
+    { label: 'Closed', value: r.closes === r.closed ? String(r.closed) : `${r.closed} · ${r.closes} closes` },
     { label: 'Win rate', value: r.winRate === null ? '—' : `${r.winRate.toFixed(0)}% · ${r.wins}W ${r.losses}L` },
     { label: 'Profit factor', value: profitFactorText(r.profitFactor), tone: r.profitFactor === null ? '' : r.profitFactor >= 1 ? 'up' : 'down' },
     { label: 'Expectancy', value: money(r.expectancy), tone: tone(r.expectancy) },

@@ -219,6 +219,7 @@ function mount(
     busyRevealMs?: number
     sessions?: import('./sessionlist').SessionsSource
     quiet?: import('./controls').QuietHoursControl
+    reload?: () => void
   } = {}
 ): Mounted {
   const bounds = document.createElement('div')
@@ -252,6 +253,7 @@ function mount(
     settled: opts.settled,
     sessions: opts.sessions,
     quiet: opts.quiet,
+    reload: opts.reload,
     // Shown at once unless a test is about the delay itself.
     busyRevealMs: opts.busyRevealMs ?? 0,
     account:
@@ -356,6 +358,58 @@ describe('the title bar and the transport', () => {
     expect(m.calls.step).toBe(1)
     // The result reaches the caller, which is what opens the dock on a fill.
     expect(m.stops.map((r) => r.reason)).toEqual(['target'])
+  })
+
+  test('a replay that is not being saved says so: Save tries again, and after another tab saved, Reload', () => {
+    const reloads: number[] = []
+    const m = mount(fake(), { reload: () => reloads.push(1) })
+    expect(m.q('.wd-replay-save-problem')).toBeNull()
+    m.controller.saveProblem = { kind: 'failed', message: 'Could not save the replay.' }
+    m.emit()
+    const box = m.q('.wd-replay-save-problem') as HTMLElement
+    expect(box.getAttribute('role')).toBe('alert')
+    expect(box.textContent).toContain('Could not save the replay.')
+    m.button('Save').click()
+    expect(m.calls.persist).toBe(1)
+    m.controller.saveProblem = { kind: 'conflict', message: 'This replay was changed in another tab.' }
+    m.emit()
+    expect(m.q('.wd-replay-save-problem')?.textContent).toContain('changed in another tab')
+    expect(m.maybeButton('Save')).toBeNull()
+    m.button('Reload').click()
+    expect(reloads).toEqual([1])
+    m.controller.saveProblem = null
+    m.emit()
+    expect(m.q('.wd-replay-save-problem')).toBeNull()
+  })
+
+  test('an advance that fails outright is said, not dropped: Step, Next alert, Go to and Run', async () => {
+    const m = mount()
+    const boom = async (): Promise<never> => {
+      throw new Error('the chart could not load')
+    }
+    m.controller.step = boom
+    m.controller.nextAlert = boom
+    m.controller.goTo = boom
+    m.controller.runToWatch = boom
+    m.controller.alertCount = 1
+    m.controller.armedStops = 1
+    m.emit()
+    const said = (): string[] => [...m.root.querySelectorAll('.wd-replay-flash')].map((n) => n.textContent ?? '')
+    m.button('Step').click()
+    await flush()
+    expect(said()).toEqual(['Something went wrong moving the replay. Try again.'])
+    m.button('Next alert').click()
+    await flush()
+    expect(said().length).toBe(2)
+    // Next alert is not left believing its own run is still going: it is Next alert again.
+    expect(m.maybeButton('Next alert')).not.toBeNull()
+    m.button('Go to').click()
+    m.button('Go').click()
+    await flush()
+    m.button('Run').click()
+    await flush()
+    expect(said().length).toBe(4)
+    expect(m.stops).toEqual([])
   })
 
   test('while an advance runs, Step becomes Stop, and Stop cancels rather than steps', () => {
@@ -638,7 +692,15 @@ describe('the status line', () => {
     // As the step picker words it: 5m is a timeframe here (a pane shows it), so five 1m candles
     // are not "5m"; 15m is not, so fifteen read as the span.
     ['five 1m candles where 5m is a timeframe', { reason: 'target', request: { interval: '1m', multiple: 5 } }, 'Stepped 5 × 1m'],
-    ['fifteen 1m candles where 15m is not', { reason: 'target', request: { interval: '1m', multiple: 15 } }, 'Stepped 15m']
+    ['fifteen 1m candles where 15m is not', { reason: 'target', request: { interval: '1m', multiple: 15 } }, 'Stepped 15m'],
+    // A failed read is never "nothing ahead" or a plain stop: it says what failed and where the replay is.
+    ['a failed alert search', { reason: 'error', failed: 'alerts' }, 'Could not look for the next alert, so the replay did not move. Try again.'],
+    ['a failed bar read before the first bar', { reason: 'error', failed: 'bars', from: H, to: H }, 'Could not load the bars, so the replay did not move. Try again.'],
+    [
+      'a failed bar read part way',
+      { reason: 'error', failed: 'bars', from: 0, to: Date.UTC(2024, 2, 4, 15, 0) },
+      `Could not load the bars after ${formatClock(Date.UTC(2024, 2, 4, 15, 0), NY_TZ)}, so the replay stopped there. Try again.`
+    ]
   ]
 
   test('is absent until an advance has stopped', () => {
@@ -1476,5 +1538,18 @@ describe('quiet hours', () => {
 
   test('without quiet hours wired there is no moon', () => {
     expect(mount().q('.wd-replay-quiet-toggle')).toBeNull()
+  })
+
+  test('the panel says a trade\'s "Notify at" is silenced with the alerts, and only the account and the stop price still stop it', () => {
+    const { holder } = stub()
+    const m = mount(fake(), { quiet: holder })
+    ;(m.q('.wd-replay-quiet-toggle') as HTMLButtonElement).click()
+    const note = (m.q('.wd-replay-quiet-note') as HTMLElement).textContent ?? ''
+    // The walk passes over a milestone reached in quiet hours (walk.ts `heard`): it is among what
+    // is silenced, never among what still stops the replay.
+    const [silenced, still] = note.split('Next alert runs on')
+    expect(silenced).toContain('"Notify at"')
+    expect(still).not.toContain('Notify at')
+    expect(still).toContain('stop losses, take profits and the Go to stop price still stop it')
   })
 })

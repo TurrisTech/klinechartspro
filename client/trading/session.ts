@@ -35,6 +35,15 @@ export interface TradingSession {
   readonly snapshot: SimSnapshot
   /** False until the backing session has loaded; the panel shows a connecting state. */
   readonly ready: boolean
+  /** Why the backing session could not be loaded, in words, while `ready` is false: the panel
+   * shows it in place of the connecting state, with `retry`. Absent or null: still connecting,
+   * or loaded. */
+  readonly loadError?: string | null
+  /** Try the load again, after `loadError`. */
+  retry?(): void
+  /** True after the server answered a change with `saved: false`: it is in effect but was not
+   * stored, so a server restart now would lose it. Cleared by the next change it stores. */
+  readonly unsaved?: boolean
   /** Subscribe to state changes; returns an unsubscribe. */
   subscribe(listener: SessionListener): () => void
   /** Bring an instrument in (its quote, and -- for paper -- keep its ticks flowing). */
@@ -80,6 +89,10 @@ export class PaperTradingSession implements TradingSession {
   private pollTimer: ReturnType<typeof setTimeout> | null = null
   private polling = false
   private disposed = false
+  /** Told every time a load lands -- the first, or a retry's (`onLoaded`). */
+  private loadedListeners = new Set<() => void>()
+  loadError: string | null = null
+  unsaved = false
 
   get ready(): boolean {
     return this.snapshot.id !== ''
@@ -99,6 +112,8 @@ export class PaperTradingSession implements TradingSession {
   private accept(answer: SimAnswer): void {
     if (this.disposed) return
     this.snapshot = answer.session
+    // Only a change says whether it was stored; a read leaves the last answer standing.
+    if (answer.saved !== undefined) this.unsaved = !answer.saved
     for (const listener of [...this.listeners]) {
       try {
         listener(this.snapshot, answer.events)
@@ -109,10 +124,62 @@ export class PaperTradingSession implements TradingSession {
   }
 
   /** Resolve the account: the owner's existing paper session, or a new one. Idempotent --
-   * every action awaits this, and it runs the load exactly once. */
+   * every action awaits this, and it runs the load once while it works. A load that FAILED is not
+   * kept: it is said (`loadError`, and every listener is told), and the next call -- an action,
+   * or the panel's retry -- loads again, rather than every later action rejecting with the same
+   * failure while the panel says "Connecting…" for good. */
   load(): Promise<void> {
-    if (!this.loadPromise) this.loadPromise = this.doLoad()
+    if (!this.loadPromise) {
+      if (this.loadError !== null) {
+        this.loadError = null
+        this.announce()
+      }
+      const loading = this.doLoad().then(
+        () => {
+          for (const listener of [...this.loadedListeners]) {
+            try {
+              listener()
+            } catch (err) {
+              console.error('[paper] load listener failed', err)
+            }
+          }
+        },
+        (err: unknown) => {
+          if (this.loadPromise === loading) this.loadPromise = null
+          if (!this.disposed) {
+            this.loadError = err instanceof OhlcvApiError ? err.message : 'the server did not answer'
+            this.announce()
+          }
+          throw err
+        }
+      )
+      this.loadPromise = loading
+    }
     return this.loadPromise
+  }
+
+  retry(): void {
+    this.load().catch((err) => console.warn('[paper] could not load the account', err))
+  }
+
+  /** `listener` runs every time a load lands: the first, or one a retry made. */
+  onLoaded(listener: () => void): () => void {
+    this.loadedListeners.add(listener)
+    return () => {
+      this.loadedListeners.delete(listener)
+    }
+  }
+
+  /** Tell the listeners the account's state changed with no answer from the server (a load
+   * failing, or starting again). */
+  private announce(): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(this.snapshot, [])
+      } catch (err) {
+        console.error('[paper] session listener failed', err)
+      }
+    }
   }
 
   private async doLoad(): Promise<void> {
@@ -260,5 +327,6 @@ export class PaperTradingSession implements TradingSession {
     this.pollTimer = null
     document.removeEventListener('visibilitychange', this.onVisibility)
     this.listeners.clear()
+    this.loadedListeners.clear()
   }
 }

@@ -212,6 +212,11 @@ export class OrderTicket implements DraftController {
   private notify = ''
   private note = ''
   private error = ''
+  /** The size as typed while it is not one (order.ts `sizeText`); null while the field shows the
+   * stored size. */
+  private sizeText: string | null = null
+  /** The order on its way, while it is: a second press joins it rather than sending another. */
+  private placing: Promise<void> | null = null
   private symbol: SymbolInfo
   private key: string
   private readonly arming: Arming
@@ -436,7 +441,7 @@ export class OrderTicket implements DraftController {
       this.price = entry.price
       this.priceField.write(this.price)
     } else {
-      this.writeLevel(role, levelText(price, this.protectMode(), levelBasis(this.side, this.plan())), false)
+      this.writeLevel(role, levelText(price, this.protectMode(), role, levelBasis(this.side, this.plan())), false)
     }
     this.error = ''
     this.refresh()
@@ -461,10 +466,21 @@ export class OrderTicket implements DraftController {
   syncInstrument(): void {
     const key = symbolKey(this.ctx.activeSymbol())
     const moved = key !== this.key
+    const statedIn = this.protectMode()
     this.symbol = this.ctx.activeSymbol()
     this.key = key
-    // A price for another instrument means nothing here.
-    if (moved && this.type !== 'market') this.prefillPrice()
+    if (moved) {
+      // A Confirm armed for the other instrument's order is not a Confirm of this one.
+      this.arming.disarm()
+      // A price for another instrument means nothing here: a resting price starts again from this
+      // market, and a stop or target stated as a price -- or in a unit this instrument has not
+      // (pips on an index, read as a price here) -- is cleared. Pips and % of balance carry.
+      if (this.type !== 'market') this.prefillPrice()
+      if (statedIn === 'price' || statedIn !== this.protectMode()) {
+        this.writeLevel('stop', '', false)
+        this.writeLevel('target', '', false)
+      }
+    }
     void this.session.watch(this.key).catch(() => {})
     this.refresh()
   }
@@ -548,6 +564,9 @@ export class OrderTicket implements DraftController {
     const n = enteredSize(text, mode)
     this.error = ''
     this.arming.disarm()
+    // What is typed is the size: one that is not a size fails the size slot (order.ts), rather
+    // than leave the one stored before it in force unseen.
+    this.sizeText = n === null ? text : null
     if (n !== null) setTradePrefs({ [SIZE_SPECS[mode].pref]: n })
     else this.refresh()
   }
@@ -557,6 +576,7 @@ export class OrderTicket implements DraftController {
     const spec = SIZE_SPECS[mode]
     const next = steppedSize(mode, tradePrefs(), this.info(), direction, big)
     if (next === null) return
+    this.sizeText = null
     this.sizeField.write(tidy(next, spec.digits))
     this.error = ''
     this.arming.disarm()
@@ -775,8 +795,8 @@ export class OrderTicket implements DraftController {
 
   private restate(plan: OrderPlan, to: ProtectMode): void {
     const basis = levelBasis(this.side, plan)
-    if (plan.stop !== undefined) this.writeLevel('stop', levelText(plan.stop, to, basis), false)
-    if (plan.target !== undefined) this.writeLevel('target', levelText(plan.target, to, basis), false)
+    if (plan.stop !== undefined) this.writeLevel('stop', levelText(plan.stop, to, 'stop', basis), false)
+    if (plan.target !== undefined) this.writeLevel('target', levelText(plan.target, to, 'target', basis), false)
   }
 
   private setSizeMode(next: SizeMode): void {
@@ -792,6 +812,7 @@ export class OrderTicket implements DraftController {
     if (sizedByStop(next) && this.protectMode() === 'percent') this.restate(plan, this.info().pipSize !== null ? 'pips' : 'price')
     this.error = ''
     this.arming.disarm()
+    this.sizeText = null
     const value = carried ?? Number(tradePrefs()[SIZE_SPECS[next].pref])
     this.sizeField.write(tidy(value, SIZE_SPECS[next].digits))
     setTradePrefs({ sizeMode: next })
@@ -802,14 +823,14 @@ export class OrderTicket implements DraftController {
   private riskStop(): void {
     const plan = this.plan()
     const level = riskStopLevel(this.side, tradePrefs(), plan)
-    if (level !== null) this.writeLevel('stop', levelText(level, this.protectMode(), levelBasis(this.side, plan)))
+    if (level !== null) this.writeLevel('stop', levelText(level, this.protectMode(), 'stop', levelBasis(this.side, plan)))
   }
 
   private targetAtRatio(ratio: number): void {
     const plan = this.plan()
     const target = targetAt(this.side, plan, ratio)
     if (target === null) return
-    this.writeLevel('target', levelText(target, this.protectMode(), levelBasis(this.side, plan)), false)
+    this.writeLevel('target', levelText(target, this.protectMode(), 'target', levelBasis(this.side, plan)), false)
     setTradePrefs({ rewardRatio: ratio })
   }
 
@@ -826,7 +847,8 @@ export class OrderTicket implements DraftController {
       trail: this.trail,
       breakeven: this.breakeven,
       notify: this.notify,
-      note: this.note
+      note: this.note,
+      sizeText: this.sizeText
     }
   }
 
@@ -884,7 +906,7 @@ export class OrderTicket implements DraftController {
     if (this.sizeField.select) {
       for (const option of this.sizeField.select.options) option.textContent = SIZE_SPECS[option.value as SizeMode].unit(s.account.currency)
     }
-    this.sizeField.show(tidy(Number(prefs[spec.pref]), spec.digits))
+    this.sizeField.show(this.sizeText ?? tidy(Number(prefs[spec.pref]), spec.digits))
     this.sizeField.set({
       unit: sizeMode,
       unitRefusals: Object.fromEntries(SIZE_MODES.map((m) => [m, sizeRefusal(m, info)])),
@@ -955,7 +977,8 @@ export class OrderTicket implements DraftController {
     }`
     this.submitButton.textContent = armed ? `Confirm: ${what}` : what
     this.submitButton.className = `wd-tk-btn wd-tk-submit is-${this.side}${armed ? ' is-armed' : ''}`
-    allow(this.submitButton, !quote ? (this.session.ready ? 'No quote yet' : 'Connecting…') : plan.problem, armed ? 'Press again to send it' : 'Enter in any field does the same')
+    const noQuote = this.session.ready ? 'No quote yet' : this.session.loadError ? 'Not connected to the account' : 'Connecting…'
+    allow(this.submitButton, this.placing ? 'Sending…' : !quote ? noQuote : plan.problem, armed ? 'Press again to send it' : 'Enter in any field does the same')
     this.oneClick.checked = prefs.oneClick
     this.resetButton.hidden =
       this.type === 'market' &&
@@ -999,6 +1022,7 @@ export class OrderTicket implements DraftController {
 
   /** The button, or Enter: the first press arms it, the second sends -- or the first, one-click. */
   private press(): void {
+    if (this.placing) return
     const plan = this.plan()
     const refusal = sendRefusal(plan)
     if (refusal !== null) {
@@ -1013,7 +1037,20 @@ export class OrderTicket implements DraftController {
     void this.submit().catch(() => {})
   }
 
-  private async submit(): Promise<void> {
+  /** Send the order -- once at a time: a press while one is on its way (a double click with
+   * one-click trading, the chart's Place and the box's together) joins it, and sends nothing. */
+  private submit(): Promise<void> {
+    if (this.placing) return this.placing
+    const sending = this.send().finally(() => {
+      this.placing = null
+      this.refresh()
+    })
+    this.placing = sending
+    this.refresh()
+    return sending
+  }
+
+  private async send(): Promise<void> {
     const plan = this.plan()
     if (!isSendable(plan)) {
       const problem = sendRefusal(plan) ?? 'Nothing to send'

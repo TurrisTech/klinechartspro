@@ -936,6 +936,23 @@
   color: var(--muted-foreground);
 }
 
+/* The account could not be loaded (session.ts `loadError`): why, and Try again beside it. */
+.wd-trade-load-error {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 0.5rem;
+  color: var(--destructive, #ef5350);
+}
+
+/* The server applied a change but could not store it (session.ts `unsaved`). */
+.wd-trade-unsaved {
+  flex-basis: 100%;
+  color: var(--destructive, #ef5350);
+  font-size: 0.85em;
+}
+
 /* History: whether it is on the chart, and what it adds up to. */
 .wd-trade-history-bar {
   display: flex;

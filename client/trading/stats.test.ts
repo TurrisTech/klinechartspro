@@ -1,7 +1,7 @@
 import { describe, expect, test } from 'bun:test'
 import type { SimSnapshot, SimTrade } from './api'
 import type { InstrumentInfo } from './instrument'
-import { findInspected, type Inspected, positionStats } from './stats'
+import { closedPositions, findInspected, type Inspected, positionStats } from './stats'
 import { formatInstant } from '../time/format'
 
 const EURUSD: InstrumentInfo = { precision: 5, pipSize: 0.0001, assetClass: 'forex', marginRate: 0.0333, unitsPrecision: 0, timezone: 'America/New_York' }
@@ -120,5 +120,29 @@ describe('position stats', () => {
     expect(findInspected(s, 'nope')).toBeNull()
     s.orders[0].status = 'cancelled'
     expect(findInspected(s, 'o2')).toBeNull()
+  })
+})
+
+describe('counting trades', () => {
+  test('the parts of one position are one trade, counted once none of it is open', () => {
+    const part = (id: string, pnl: number, closedAt: number | null, orderId = 'oA'): SimTrade =>
+      trade({ id, orderId, units: 2_500, closedAt, closePrice: closedAt === null ? null : 1.101, realizedPnl: closedAt === null ? null : pnl })
+    // A winner closed in quarters, a loser, and a position half closed with its rest still open.
+    const trades = [
+      part('t1', 25, HOUR),
+      part('t2', 25, 2 * HOUR),
+      part('t3', 25, 3 * HOUR),
+      part('t4', 25, 4 * HOUR),
+      part('t5', -40, 5 * HOUR, 'oB'),
+      part('t6', 30, 6 * HOUR, 'oC'),
+      part('t7', 0, null, 'oC')
+    ]
+    const positions = closedPositions(trades)
+    expect(positions.map((p) => [p.parts.map((t) => t.id), p.pnl, p.closedAt])).toEqual([
+      [['t1', 't2', 't3', 't4'], 100, 4 * HOUR],
+      [['t5'], -40, 5 * HOUR]
+    ])
+    // Another measure of a part, given by the caller.
+    expect(closedPositions(trades, (t) => (t.realizedPnl ?? 0) * 2).map((p) => p.pnl)).toEqual([200, -80])
   })
 })

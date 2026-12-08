@@ -98,7 +98,7 @@ function offset(): number {
   return fromWall(0) === 0 ? 0 : -(fromWall(Date.UTC(2024, 2, 4, 9)) - Date.UTC(2024, 2, 4, 9))
 }
 function bucketLen(interval: string): number {
-  return interval === '1h' ? H : interval === '4h' ? 4 * H : M
+  return interval === '1h' ? H : interval === '4h' ? 4 * H : interval === '5m' ? 5 * M : M
 }
 
 /** Alerts that trigger at fixed instants: the search is client/alerts' business (and tested
@@ -142,10 +142,22 @@ function make(
     /** Where the synthetic minutes begin, and how many there are. */
     start?: number
     minutes?: number
+    /** A read the bar source refuses, as a network failure would. */
+    fails?: (interval: string, from: number) => boolean
+    /** What the wall does when the clock moves, besides the record `advanced` keeps. */
+    onAdvanced?: () => void
+    /** The server's answer to a save, before `saved` records it: a rejection is a failed save. */
+    save?: () => Promise<void>
   } = {}
 ): Made {
   const start = opts.start ?? ny('2024-03-04 09:00')
   const source = new SyntheticSource(start, opts.minutes ?? 8 * 60)
+  const fails = opts.fails
+  const barSource: BarSource = fails
+    ? {
+        fetch: (symbol, interval, from, to) => (fails(interval, from) ? Promise.reject(new Error('network down')) : source.fetch(symbol, interval, from, to))
+      }
+    : source
   const saved: unknown[] = []
   const advanced: Array<{ from: number; to: number; reason: string }> = []
   const session = new ReplayTradingSession({
@@ -162,13 +174,15 @@ function make(
     pauseOnFill: false,
     storedIntervals: opts.stored ?? ['1m', '1h', '1D'],
     engine: new Engine(10_000),
-    barSource: source,
+    barSource,
     dataEnd: () => start + 8 * H,
     save: async (state) => {
+      await opts.save?.()
       saved.push(state)
     },
     onAdvanced: (r) => {
       advanced.push({ from: r.from, to: r.to, reason: r.reason })
+      opts.onAdvanced?.()
     },
     alerts: opts.alerts,
     observer: opts.observer,
@@ -1031,3 +1045,185 @@ describe('a session on another market\'s schedule', () => {
   })
 })
 
+
+describe('an advance runs alone, and a failed read ends it in plain sight', () => {
+  const start = ny('2024-03-04 09:00')
+
+  test('an account action sent while an advance runs is refused: nothing fills at a price the chart has not shown', async () => {
+    let session: Made['session'] | null = null
+    let armed = false
+    const refused: string[] = []
+    const send = (request: Promise<void>): void => {
+      void request.catch((err: Error) => refused.push(err.message))
+    }
+    let tradeId = ''
+    // A click landing mid-walk, on every kind of account request.
+    const watching = observer(() => {
+      if (!armed || !session) return
+      armed = false
+      send(session.placeOrder({ symbol: SYM, side: 'buy', type: 'market', units: 1000 }))
+      send(session.closeTrade(tradeId))
+      send(session.modifyTrade(tradeId, { stopLoss: 1.05 }))
+      send(session.flatten())
+    })
+    const made = make({ observer: watching })
+    session = made.session
+    await made.session.step()
+    await made.session.placeOrder({ symbol: SYM, side: 'buy', type: 'market', units: 1000 })
+    tradeId = made.session.snapshot.trades[0].id
+    armed = true
+    const r = await made.session.advanceBy({ interval: '1h', multiple: 4 })
+    await flushTasks()
+    expect(r?.reason).toBe('target')
+    expect(refused.length).toBe(4)
+    for (const message of refused) expect(message).toBe('The replay is moving. Wait for it to stop, or press Stop, then try again')
+    // The one trade there was, untouched.
+    expect(made.session.snapshot.trades.map((t) => [t.id, t.closedAt, t.stopLoss])).toEqual([[tradeId, null, null]])
+    // Landed, the same request goes through.
+    await made.session.placeOrder({ symbol: SYM, side: 'buy', type: 'market', units: 1000 })
+    expect(made.session.snapshot.trades.length).toBe(2)
+  })
+
+  test('a bar read failing mid-walk lands the advance where it got to: the chart is told, it is saved, and it says why', async () => {
+    let down = false
+    const { session, saved, advanced } = make({ fails: (interval, from) => down && interval === '1m' && from >= start + 3 * H })
+    await session.step()
+    // A take profit at 1.1200: the bid reaches it 200 minutes in, inside the 12:00 hour -- the
+    // hour the walk has to read by the minute.
+    await session.placeOrder({ symbol: SYM, side: 'buy', type: 'market', units: 1000, takeProfit: 1.12 })
+    await session.flushSaves()
+    advanced.length = 0
+    down = true
+    const r = await session.advanceBy({ interval: '1h', multiple: 6 })
+    expect(r?.reason).toBe('error')
+    expect(r?.failed).toBe('bars')
+    // The last whole hour it had.
+    expect(r?.to).toBe(start + 3 * H)
+    expect(session.cursor).toBe(start + 3 * H)
+    expect(session.lastStop).toBe(r)
+    expect(session.busy).toBe(false)
+    // The chart was moved there and the replay saved there: a reload finds what is on screen.
+    expect(advanced).toEqual([{ from: start + H, to: start + 3 * H, reason: 'error' }])
+    await session.flushSaves()
+    expect((saved.at(-1) as { cursor: number }).cursor).toBe(start + 3 * H)
+    expect(session.snapshot.quotes[SYM].time).toBe(start + 3 * H)
+    expect(session.snapshot.trades[0].closedAt).toBeNull()
+    // The bars back: the next press goes on from there, and the take profit fills.
+    down = false
+    expect((await session.step())?.reason).toBe('target')
+    expect(session.snapshot.trades[0].closeReason).toBe('take_profit')
+  })
+
+  test('a finer read failing inside a bar leaves the account at that bar\'s open, where the cursor is', async () => {
+    let down = false
+    const { session } = make({ stored: ['1m', '5m', '1h'], fails: (interval) => down && interval === '1m' })
+    await session.step()
+    await session.placeOrder({ symbol: SYM, side: 'buy', type: 'market', units: 1000, takeProfit: 1.12 })
+    down = true
+    const r = await session.advanceBy({ interval: '1h', multiple: 6 })
+    expect(r?.reason).toBe('error')
+    expect(session.cursor).toBe(start + 3 * H)
+    // The 12:00 hour is read by the five minutes, and those before the take profit's were fed to
+    // the engine before the minutes inside it failed to load: they are taken back with it.
+    expect(session.snapshot.quotes[SYM].time).toBe(start + 3 * H)
+    down = false
+    await session.step()
+    expect(session.snapshot.trades[0].closeReason).toBe('take_profit')
+  })
+
+  test('a run to a price watch a failed read cuts short is taken back, as one that found nothing is', async () => {
+    let down = false
+    // A watch that never fires, read hour by hour (each hour's minutes fetched on their own), so
+    // the minutes past 12:00 fail to load after two hours have been walked.
+    const watching = { ...observer(), armedStops: () => 1, quietOver: () => false }
+    const { session, advanced } = make({ base: '1m', stored: ['1m', '1h'], observer: watching, fails: (interval, from) => down && interval === '1m' && from >= start + 3 * H })
+    await session.step()
+    advanced.length = 0
+    down = true
+    const r = await session.runToWatch()
+    expect(r?.reason).toBe('error')
+    expect(r?.failed).toBe('bars')
+    expect(watching.seen.at(-1)?.end).toBe(start + 3 * H)
+    expect(session.cursor).toBe(start + H)
+    expect(advanced).toEqual([])
+  })
+
+  test('a failed alert search is not "nothing ahead": the replay does not move, and the stop says the search failed', async () => {
+    class Broken extends FakeAlerts {
+      async next(): Promise<AlertOccurrence | null> {
+        throw new Error('the server would not answer')
+      }
+    }
+    const { session, advanced } = make({ alerts: new Broken([]) })
+    await session.step()
+    // A take profit the data reaches: taken for "no alert ahead", the run would go on to it.
+    await session.placeOrder({ symbol: SYM, side: 'buy', type: 'market', units: 1000, takeProfit: 1.12 })
+    advanced.length = 0
+    const r = await session.nextAlert()
+    expect(r?.reason).toBe('error')
+    expect(r?.failed).toBe('alerts')
+    expect(r?.to).toBe(start + H)
+    expect(session.cursor).toBe(start + H)
+    expect(advanced).toEqual([])
+    expect(session.snapshot.trades[0].closedAt).toBeNull()
+  })
+
+  test('a wall that fails to follow the clock does not cost the save: the advance is kept', async () => {
+    const { session, saved } = make({
+      onAdvanced: () => {
+        throw new Error('a pane would not load')
+      }
+    })
+    await expect(session.step()).rejects.toThrow('a pane would not load')
+    await session.flushSaves()
+    expect((saved.at(-1) as { cursor: number }).cursor).toBe(start + H)
+    expect(session.busy).toBe(false)
+  })
+})
+
+describe('saving', () => {
+  const start = ny('2024-03-04 09:00')
+
+  test('a save that fails is said until one lands, and the next change tries again', async () => {
+    let answer: () => Promise<void> = () => Promise.reject(new Error('network down'))
+    const { session, saved } = make({ save: () => answer() })
+    let changes = 0
+    session.onControlChange(() => changes++)
+    await session.step()
+    await session.flushSaves()
+    expect(saved).toEqual([])
+    expect(session.saveProblem).toEqual({ kind: 'failed', message: 'Could not save the replay. It is tried again at your next change, or now with Save.' })
+    expect(changes).toBeGreaterThan(0)
+    answer = () => Promise.resolve()
+    session.persist()
+    await session.flushSaves()
+    expect((saved.at(-1) as { cursor: number }).cursor).toBe(start + H)
+    expect(session.saveProblem).toBeNull()
+  })
+
+  test('another tab saved first (409): nothing is written over it, nothing more is saved, and it says to reload', async () => {
+    const { OhlcvApiError } = await import('../config')
+    let puts = 0
+    const { session, saved } = make({
+      save: async () => {
+        puts++
+        throw new OhlcvApiError(409, 'conflict', 'stale rev')
+      }
+    })
+    await session.step()
+    await session.flushSaves()
+    expect(session.saveProblem?.kind).toBe('conflict')
+    expect(session.saveProblem?.message).toBe('This replay was changed in another tab. Reload the page to carry on from there: nothing done here is saved any more.')
+    await session.step()
+    await session.placeOrder({ symbol: SYM, side: 'buy', type: 'market', units: 1000 })
+    session.persist()
+    await session.flushSaves()
+    expect(puts).toBe(1)
+    expect(saved).toEqual([])
+  })
+})
+
+/** Let every queued task run: a rejected request's handler, a save. */
+async function flushTasks(): Promise<void> {
+  for (let i = 0; i < 5; i++) await new Promise((resolve) => setTimeout(resolve, 0))
+}

@@ -7,11 +7,13 @@ import { amendmentRefusal, describeAmendment, type ProposedChange } from './amen
 import { closeReasonWords } from './exits'
 import type { InstrumentInfo } from './instrument'
 import { armKey, CONFIRM_MS, ConfirmBar, kbtn } from './kit'
-import { balancesBefore, closedMove, closedShareOfBalance, closedTrades } from './ledger'
+import { closeOnce } from './manage'
+import { balancesBefore, bookedAmount, closedMove, closedShareOfBalance, closedTrades, realisedInAccount } from './ledger'
 import { type Amendment, applyAmendment } from './lines'
 import { pricingContext, tradeFigures } from './metrics'
 import { type PerfContext, PerformanceView } from './perfview'
 import { setTradePrefs, subscribeTradePrefs, tradePrefs } from './prefs'
+import { closedPositions } from './stats'
 import type { TradingSession } from './session'
 import { formatInstant } from '../time/format'
 import { tickerOf } from '../instrumentkey'
@@ -185,7 +187,16 @@ export class TradingPanel {
     const s = this.session.snapshot
     if (!this.session.ready) {
       this.accountStrip.innerHTML = ''
-      this.accountStrip.appendChild(emptyRow(`Connecting to your ${this.session.mode ?? 'paper'} account…`))
+      const failed = this.session.loadError
+      if (failed) {
+        // Said, with a way to try again -- not "Connecting…" for good.
+        const row = emptyRow(`Could not reach your ${this.session.mode ?? 'paper'} account (${failed}).`)
+        row.classList.add('wd-trade-load-error')
+        const retry = button('kc-button kc-button-outline wd-trade-retry', 'Try again', () => this.session.retry?.())
+        retry.title = 'Load the account again'
+        row.appendChild(retry)
+        this.accountStrip.appendChild(row)
+      } else this.accountStrip.appendChild(emptyRow(`Connecting to your ${this.session.mode ?? 'paper'} account…`))
       this.tabsBar.style.display = 'none'
       this.tableContent.innerHTML = ''
       this.confirmBar.update(null)
@@ -270,6 +281,12 @@ export class TradingPanel {
     const share = s.account.balance > 0 ? (s.account.unrealizedPnl / s.account.balance) * 100 : null
     const unrealized = stat('Unrealized', `${formatPnl(s.account.unrealizedPnl)} ${c} · ${formatShare(share)}`, upnlCls)
     unrealized.title = 'The open trades’ P&L, and that as a share of the balance'
+    if (this.session.unsaved) {
+      const warn = el('div', 'wd-trade-unsaved')
+      warn.textContent = 'Your last change is in effect, but the server could not save it. It will be saved with your next change.'
+      warn.title = 'Until then, a server restart would lose it'
+      this.accountStrip.appendChild(warn)
+    }
     this.accountStrip.append(
       stat('Balance', `${s.account.balance.toFixed(2)} ${c}`),
       stat('Equity', `${s.account.equity.toFixed(2)} ${c}`),
@@ -318,7 +335,7 @@ export class TradingPanel {
         cell(formatPips(pips), dir),
         cell(formatPnl(pnl), dir),
         cell(formatShare(share), dir),
-        cell(this.armedButton(armKey.close(trade.id, 1), 'Close', 'Confirm close', () => this.session.closeTrade(trade.id)))
+        cell(this.armedButton(armKey.close(trade.id, 1), 'Close', 'Confirm close', () => closeOnce(this.session, trade.id)))
       )
       if (trade.label) row.title = `${trade.label} — show this position`
       tbody.appendChild(row)
@@ -364,7 +381,8 @@ export class TradingPanel {
     for (const trade of closed) {
       const info = this.ctx.instrumentFor(trade.symbol)
       const prec = info.precision
-      const pnl = trade.realizedPnl ?? 0
+      // In the account currency where it converts; as booked where it does not.
+      const pnl = realisedInAccount(trade, s.account) ?? bookedAmount(trade)
       const dir = pnl > 0 ? 'is-up' : pnl < 0 ? 'is-down' : ''
       const move = closedMove(trade)
       const pips = move !== null ? toPips(move, info.pipSize) : null
@@ -403,13 +421,17 @@ export class TradingPanel {
     label.title = 'Draw every closed trade on the panes of its instrument: where it opened, where it closed, and the path between'
     bar.appendChild(label)
     if (closed.length > 0) {
-      const net = closed.reduce((sum, t) => sum + (t.realizedPnl ?? 0), 0)
-      const won = closed.filter((t) => (t.realizedPnl ?? 0) > 0).length
+      // What these closes moved the balance by: one currency, the account's.
+      const net = closed.reduce((sum, t) => sum + bookedAmount(t), 0)
+      // Trades, not closes: a position closed in parts is one trade, won or lost as a whole.
+      const trades = closedPositions(s.trades)
+      const won = trades.filter((p) => p.pnl > 0).length
       // The realised total as a share of the balance before the first of these closed.
       const start = balancesBefore(s).get(closed[closed.length - 1].id)
       const share = start !== undefined && start > 0 ? (net / start) * 100 : null
       const totals = el('span', `wd-trade-history-totals ${net > 0 ? 'is-up' : net < 0 ? 'is-down' : ''}`)
-      totals.textContent = `${closed.length} closed · ${won} won · net ${formatMoney(net, s.account.currency)} · ${formatShare(share)}`
+      const count = trades.length === closed.length ? `${trades.length} closed` : `${trades.length} closed (${closed.length} closes)`
+      totals.textContent = `${count} · ${won} won · net ${formatMoney(net, s.account.currency)} · ${formatShare(share)}`
       bar.appendChild(totals)
     }
     return bar

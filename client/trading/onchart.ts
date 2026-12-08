@@ -711,7 +711,10 @@ export class OnChartLayer {
       case 'reverse': {
         if (!this.arming.press(armKey.reverse(action.trade.id), tradePrefs().oneClick)) return
         reverseTrade(session, action.trade, this.pricing(snapshot ?? session.snapshot))
-          .then((text) => this.flash(text, 'info'))
+          .then((text) => {
+            // Null: a close or a reverse of it was already on its way, and nothing was sent.
+            if (text) this.flash(text, 'info')
+          })
           .catch((err) => {
             this.showError(err)
             this.render(this.snapshot)

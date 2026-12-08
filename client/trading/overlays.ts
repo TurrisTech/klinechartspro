@@ -5,7 +5,7 @@ import type { SimSide, SimSnapshot, SimTrade } from './api'
 import { formatMoney, formatShare, formatPips, formatPrice, formatUnitsShort, moveText } from './format'
 import type { InstrumentInfo } from './instrument'
 import { closeReasonWords, distanceWords } from './exits'
-import { balancesBefore, closedMove, closedShareOfBalance } from './ledger'
+import { balancesBefore, closedMove, closedShareOfBalance, realisedInAccount } from './ledger'
 import {
   type Amendment,
   applyAmendment,
@@ -378,7 +378,8 @@ export class TradingOverlays {
         const head = moveText(move === null ? null : { pips, percent: trade.entryPrice > 0 ? (move / trade.entryPrice) * 100 : 0 })
         if (!selected) return head
         const share = closedShareOfBalance(trade, before.get(trade.id), view?.account ?? { currency: '' })
-        return [head, formatMoney(trade.realizedPnl), share === null ? null : formatShare(share)].filter(Boolean).join(' ')
+        const amount = view ? (realisedInAccount(trade, view.account) ?? trade.realizedPnl) : trade.realizedPnl
+        return [head, formatMoney(amount), share === null ? null : formatShare(share)].filter(Boolean).join(' ')
       }
     }
   }
@@ -616,7 +617,7 @@ export class TradingOverlays {
               ? trade.closePrice - trade.entryPrice
               : trade.entryPrice - trade.closePrice
         const pips = move !== null && info.pipSize ? `${formatPips(move / info.pipSize)}p ` : ''
-        const pnl = trade.realizedPnl ?? 0
+        const pnl = realisedInAccount(trade, next.account) ?? trade.realizedPnl ?? 0
         const reason = closeReasonWords(trade, true)
         const share = closedShareOfBalance(trade, before.get(trade.id), next.account)
         messages.push({

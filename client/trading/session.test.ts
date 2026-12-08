@@ -42,7 +42,11 @@ const server = {
   /** The next watch answers 500. */
   failNext: false,
   /** Watches answer 200 without the quote -- a swallowed subscribe/seed failure. */
-  withholdQuote: false
+  withholdQuote: false,
+  /** The session list answers 503: the account cannot be loaded. */
+  listDown: false,
+  /** What a change answers for `saved`: false when the server's store is down. */
+  saved: true as boolean | undefined
 }
 
 function snapshot(): SimSnapshot {
@@ -67,7 +71,10 @@ function json(body: unknown, status = 200): Response {
 }
 
 function route(method: string, path: string, body: unknown): Response {
-  if (method === 'GET' && path === '/ohlcv/sim/sessions') return json({ sessions: [snapshot()] })
+  if (method === 'GET' && path === '/ohlcv/sim/sessions') {
+    if (server.listDown) return json({ code: 'unavailable', detail: 'the server is restarting' }, 503)
+    return json({ sessions: [snapshot()] })
+  }
   if (method === 'GET' && path === `/ohlcv/sim/sessions/${ID}`) return json({ session: snapshot(), events: [] })
   if (method === 'POST' && path === `/ohlcv/sim/sessions/${ID}/watch`) {
     if (server.failNext) {
@@ -76,7 +83,11 @@ function route(method: string, path: string, body: unknown): Response {
     }
     const { symbol } = body as { symbol: string }
     if (!server.withholdQuote) server.quotes[symbol] ??= { time: 0, bid: 1.1, ask: 1.2 }
-    const answer: SimAnswer = { session: snapshot(), events: [] }
+    const answer: SimAnswer = { session: snapshot(), events: [], saved: server.saved }
+    return json(answer)
+  }
+  if (method === 'POST' && path === `/ohlcv/sim/sessions/${ID}/flatten`) {
+    const answer: SimAnswer = { session: snapshot(), events: [], saved: server.saved }
     return json(answer)
   }
   return json({ code: 'not_found', detail: `${method} ${path}` }, 404)
@@ -90,6 +101,8 @@ beforeEach(() => {
   server.calls = []
   server.failNext = false
   server.withholdQuote = false
+  server.listDown = false
+  server.saved = true
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = new URL(input instanceof Request ? input.url : input.toString())
     const method = init?.method ?? 'GET'
@@ -167,5 +180,47 @@ describe('PaperTradingSession.quote', () => {
     const quote = await session.quote(EURUSD)
     expect(watches()).toBe(1)
     expect(quote?.time).toBeGreaterThan(watched)
+  })
+})
+
+describe('PaperTradingSession.load', () => {
+  test('a load that fails is said, not kept: the next try loads again, and every load that lands is told', async () => {
+    server.listDown = true
+    const heard: Array<string | null> = []
+    session.subscribe(() => heard.push(session.loadError))
+    let loads = 0
+    session.onLoaded(() => loads++)
+    await expect(session.load()).rejects.toThrow('the server is restarting')
+    expect(session.ready).toBe(false)
+    expect(session.loadError).toBe('the server is restarting')
+    // The panel was told, so it can say why instead of "Connecting…".
+    expect(heard).toEqual(['the server is restarting'])
+    // An action meanwhile tries the load again rather than rejecting with the cached failure.
+    await expect(session.watch(EURUSD)).rejects.toThrow('the server is restarting')
+    expect(server.calls.filter((c) => c === 'GET /ohlcv/sim/sessions').length).toBe(2)
+    server.listDown = false
+    session.retry()
+    await session.load()
+    expect(session.ready).toBe(true)
+    expect(session.loadError).toBeNull()
+    expect(loads).toBe(1)
+  })
+})
+
+describe('PaperTradingSession.unsaved', () => {
+  test('a change the server applied but could not store is said until one is stored', async () => {
+    await session.load()
+    await session.quote(EURUSD) // the one watch; later quotes are reads
+    expect(session.unsaved).toBe(false)
+    server.saved = false
+    await session.flatten()
+    expect(session.unsaved).toBe(true)
+    // A read says nothing about storing: the warning stands, though the store is back.
+    server.saved = true
+    await session.quote(EURUSD)
+    expect(server.calls.at(-1)).toBe(`GET /ohlcv/sim/sessions/${ID}`)
+    expect(session.unsaved).toBe(true)
+    await session.flatten()
+    expect(session.unsaved).toBe(false)
   })
 })
