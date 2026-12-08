@@ -1061,6 +1061,38 @@ describe('play', () => {
     expect(m.calls.step).toBe(2)
   })
 
+  test('the session is told when a play starts and when it ends -- not at every step -- so the trade box stays greyed through it', async () => {
+    const clock = manualSleep()
+    const f = fake()
+    const playing: boolean[] = []
+    f.controller.setPlaying = (on) => playing.push(on)
+    let n = 0
+    f.controller.step = async () => {
+      f.calls.step++
+      n++
+      return result({ reason: n === 3 ? 'fill' : 'target' })
+    }
+    const m = mount(f, { sleep: clock.sleep })
+    play(m).click()
+    await flush()
+    expect(playing).toEqual([true])
+    await clock.release()
+    expect(f.calls.step).toBe(2)
+    expect(playing).toEqual([true])
+    // It stops by itself on the fill.
+    await clock.release()
+    expect(f.calls.step).toBe(3)
+    expect(playing).toEqual([true, false])
+    // Paused by hand, and the window closed while playing: told each time.
+    play(m).click()
+    await flush()
+    play(m).click()
+    expect(playing).toEqual([true, false, true, false])
+    play(m).click()
+    m.dispose()
+    expect(playing.at(-1)).toBe(false)
+  })
+
   test('while playing the status says so, and gives way to why the play stopped', async () => {
     const clock = manualSleep()
     const f = fake()

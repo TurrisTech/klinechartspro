@@ -72,7 +72,7 @@ import {
   usableSizeMode
 } from './order'
 import { type ProtectMode, SIZE_MODES, type SizeMode, setTradePrefs, sizedByStop, subscribeTradePrefs, tradePrefs } from './prefs'
-import type { TradingSession } from './session'
+import { movingRefusal, type TradingSession } from './session'
 import { symbolKey, tickerOf } from '../instrumentkey'
 
 // The order ticket: the TRADE BOX's contents. Side, type, size, price, stop and target -- and what
@@ -131,6 +131,7 @@ interface TicketContext {
 const REWARD_RATIOS = [1, 2, 3]
 const NOTE_MAX = 64
 const NOTIFY_MULTIPLES = [1, 2, 3]
+const EXIT_ROLES: readonly ExitRole[] = ['trail', 'breakeven', 'notify']
 
 /** A number for a field: no float noise, at most `digits` decimals. */
 function tidy(value: number, digits = 2): string {
@@ -460,6 +461,9 @@ export class OrderTicket implements DraftController {
   }
 
   place(): Promise<void> {
+    // The chart's Place on the draft: refused, as the button here is, while the replay moves.
+    const moving = movingRefusal(this.session)
+    if (moving !== null) return Promise.reject(new Error(moving))
     return this.submit()
   }
 
@@ -467,6 +471,7 @@ export class OrderTicket implements DraftController {
     const key = symbolKey(this.ctx.activeSymbol())
     const moved = key !== this.key
     const statedIn = this.protectMode()
+    const exitsStatedIn = moved ? this.exitUnits() : null
     this.symbol = this.ctx.activeSymbol()
     this.key = key
     if (moved) {
@@ -480,6 +485,17 @@ export class OrderTicket implements DraftController {
         this.writeLevel('stop', '', false)
         this.writeLevel('target', '', false)
       }
+      // The same for a trail, a breakeven and the "Notify at" distances: a price difference is the
+      // other market's size of move (0.0050 is 50 pips on EURUSD and half a pip on USDJPY), and a
+      // unit this instrument cannot state -- pips on an index, × ATR before this chart has one, R
+      // once the stop is gone -- would read the same number as another unit. Pips, % of price,
+      // × ATR and R carry.
+      const now = this.exitUnits()
+      for (const role of EXIT_ROLES) {
+        const was = exitsStatedIn?.[role]
+        if (was === 'price' || was !== now[role]) this.emptyExit(role)
+      }
+      this.writeExits()
     }
     void this.session.watch(this.key).catch(() => {})
     this.refresh()
@@ -617,11 +633,22 @@ export class OrderTicket implements DraftController {
   }
 
   private clearExit(role: ExitRole): void {
+    this.emptyExit(role)
+    this.writeExits()
+    this.change(() => {})
+  }
+
+  private emptyExit(role: ExitRole): void {
     if (role === 'trail') this.trail = { distance: '', start: '', step: '' }
     else if (role === 'breakeven') this.breakeven = { trigger: '', lock: '' }
     else this.notify = ''
-    this.writeExits()
-    this.change(() => {})
+  }
+
+  /** The unit each exit is stated in for the order as it stands: the stored one, or the nearest
+   * this position allows. */
+  private exitUnits(): Record<ExitRole, ExitUnit> {
+    const basis = this.plan().exits
+    return { trail: this.exitUnit('trail', basis), breakeven: this.exitUnit('breakeven', basis), notify: this.exitUnit('notify', basis) }
   }
 
   private stepExit(role: 'trail' | 'breakeven', direction: 1 | -1, big: boolean): void {
@@ -865,6 +892,13 @@ export class OrderTicket implements DraftController {
   }
 
   private refresh(): void {
+    const moving = movingRefusal(this.session)
+    // A Confirm armed before the replay moved is not a Confirm at the price it will stop at. The
+    // disarm redraws, so this one is done.
+    if (moving !== null && this.arming.key !== null) {
+      this.arming.disarm()
+      return
+    }
     const s = this.session.snapshot
     const info = this.info()
     const prefs = tradePrefs()
@@ -975,10 +1009,16 @@ export class OrderTicket implements DraftController {
     const what = `${sell ? 'Sell' : 'Buy'} ${plan.units !== null ? `${formatUnitsShort(plan.units)} ` : ''}${this.symbolNode.textContent} ${
       this.type === 'market' ? 'at market' : `${this.type} @ ${formatPrice(plan.price, precision)}`
     }`
-    this.submitButton.textContent = armed ? `Confirm: ${what}` : what
+    // While the replay moves the button says so in place of the order: the fields stay open, so the
+    // next order can be written, and the box does not change size twice a step.
+    this.submitButton.textContent = moving !== null ? 'Wait: the replay is moving' : armed ? `Confirm: ${what}` : what
     this.submitButton.className = `wd-tk-btn wd-tk-submit is-${this.side}${armed ? ' is-armed' : ''}`
     const noQuote = this.session.ready ? 'No quote yet' : this.session.loadError ? 'Not connected to the account' : 'Connecting…'
-    allow(this.submitButton, this.placing ? 'Sending…' : !quote ? noQuote : plan.problem, armed ? 'Press again to send it' : 'Enter in any field does the same')
+    allow(
+      this.submitButton,
+      this.placing ? 'Sending…' : (moving ?? (!quote ? noQuote : plan.problem)),
+      armed ? 'Press again to send it' : 'Enter in any field does the same'
+    )
     this.oneClick.checked = prefs.oneClick
     this.resetButton.hidden =
       this.type === 'market' &&
@@ -1022,7 +1062,8 @@ export class OrderTicket implements DraftController {
 
   /** The button, or Enter: the first press arms it, the second sends -- or the first, one-click. */
   private press(): void {
-    if (this.placing) return
+    // Enter while the replay moves: the button already says why nothing is sent.
+    if (this.placing || movingRefusal(this.session) !== null) return
     const plan = this.plan()
     const refusal = sendRefusal(plan)
     if (refusal !== null) {

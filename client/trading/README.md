@@ -27,6 +27,15 @@ bars. The panel, ticket, tables and overlays consume the interface only, so they
 unchanged. The optional members `mode` and `cursor` are additive; the panel branches on
 mode only for its title.
 
+**`moving`** (2026-12-08) is set while account actions wait: a replay's advance running, or its
+Play (for the whole of the play, the waits between steps included, so nothing flickers twice a
+second). Each change reaches `subscribe` with no events. While it is set every action that sends
+something is disabled with `movingRefusal`'s reason as its tooltip — the trade box's button (which
+reads "Wait: the replay is moving"; its fields stay open to write the next order), the chart's
+Place, a label's close or cancel, the card's and the popup's Breakeven, Reverse, Close and Cancel,
+Flatten and Cancel orders, the account window's Flatten all and row actions, and the Confirm of a
+waiting change — and a Confirm armed before it moved is dropped. A paper session never sets it.
+
 ## Pieces
 
 - `api.ts` — the `/sim` wire (types + `simApi`). Owner is the signed-in user where the server
@@ -123,9 +132,13 @@ They are now built from ONE kit (`kit.ts`, styles `wd-tk-*` under a `.wd-tk` roo
   equity) · Pip value, then R:R, Opened/Placed and the order's Note.
 - **An open trade's actions are one row** (`TradeActions`, `manage.ts`) on the card and in the
   popup: **Breakeven** (proposed) · **Reverse** · **Close ¼ ½ ¾ All**. Reverse sends the opposite
-  market order FIRST, with the stop and target carried across at the same distances (each dropped
-  if the engine would refuse it there), and only then closes the trade — a refused order leaves the
-  trade as it was. Manage and close sit on lines of their own so a button relabelled "Confirm"
+  market order FIRST, and only then closes the trade — a refused order leaves the trade as it was.
+  The new trade's stop is put at the old trade's INITIAL risk — the distance its stop was placed at
+  (`exits.ts` `initialRisk`), so a stop trailed 50 pips into profit is not a 50-pip risk and one at
+  the entry is not dropped (2026-12-08) — and its target at the target's distance from the entry;
+  each is carried only while the trade has one, and dropped if the engine would refuse it there. The
+  card and the popup say what happened ("Reversed: short 10K", and when a level could not be
+  carried across). Manage and close sit on lines of their own so a button relabelled "Confirm"
   never wraps the row out from under the pointer (it did, in the popup, and moved the window).
 - **One confirmation rule**: placing, closing (any part), reversing and cancelling take a second
   press within three seconds — on the trade box, the card, the labels, the popup and the account
@@ -395,8 +408,15 @@ Enter with one takes the focus there.
   reward with their share of the balance are each level's readout.
 
 Everything percent-of-balance needs a conversion to the account currency: 1:1 when the account is
-the quote, the mid when it is the base, or a pair the session holds a quote for (GBPUSD for EURGBP).
-Without one the ticket says so rather than guessing.
+the quote, the mid when it is the base, or a pair the session holds a quote for (GBPUSD for EURGBP;
+a replay of a cross reads that pair's stored bars beside it, `client/replay/quotes.ts`). Without one
+the ticket says so rather than guessing.
+
+Moved to another instrument, the ticket keeps nothing that would mean something else there: an
+armed Confirm, a resting price (started again from this market), and any stop, target, trail,
+breakeven or "Notify at" stated as a price or a price difference, or in a unit this instrument cannot
+state (pips on an index, × ATR before this chart has one, R once the stop is gone), is cleared. Pips,
+% of balance, % of price, × ATR and R carry.
 
 The ticket is built once. It used to be rebuilt on every session notification — every two seconds
 while anything is working — which took focus and a half-typed price away from whoever was typing.

@@ -16,6 +16,7 @@ afterAll(() => GlobalRegistrator.unregister())
 
 const { OrderTicket } = await import('./ticket')
 const { DEFAULT_PREFS, setTradePrefs } = await import('./prefs')
+const { MOVING_REFUSAL } = await import('./session')
 
 const EURUSD: InstrumentInfo = { precision: 5, pipSize: 0.0001, assetClass: 'forex', marginRate: 0.0333, unitsPrecision: 0, timezone: 'America/New_York' }
 const SPX: InstrumentInfo = { precision: 1, pipSize: null, assetClass: 'cfd', marginRate: 0.05, unitsPrecision: 1, timezone: 'America/New_York' }
@@ -26,6 +27,9 @@ function info(ticker: string): SymbolInfo {
 
 class FakeSession implements TradingSession {
   readonly ready = true
+  /** A replay advancing or playing (`moving`), told the way a session tells it (`emit`). */
+  moving = false
+  private listeners = new Set<SessionListener>()
   sent: OrderRequest[] = []
   /** Each order's answer, released by the test: an order on its way until then. */
   answers: Array<() => void> = []
@@ -45,8 +49,12 @@ class FakeSession implements TradingSession {
     trades: [],
     symbols: []
   }
-  subscribe(_listener: SessionListener): () => void {
-    return () => {}
+  subscribe(listener: SessionListener): () => void {
+    this.listeners.add(listener)
+    return () => this.listeners.delete(listener)
+  }
+  emit(): void {
+    for (const listener of [...this.listeners]) listener(this.snapshot, [])
   }
   async watch(): Promise<void> {}
   placeOrder(order: OrderRequest): Promise<void> {
@@ -85,6 +93,8 @@ function ticket(initial = 'EURUSD') {
     sizeInput: () => input('size'),
     sizeProblem: () => q('[data-role="size"] > .wd-tk-problem'),
     stopInput: () => input('stop'),
+    /** A trail's distance, a breakeven's trigger, the "Notify at" list. */
+    exitInput: (role: 'trail' | 'breakeven' | 'notify') => input(role),
     type,
     moveTo(ticker: string) {
       active = info(ticker)
@@ -182,6 +192,43 @@ describe('placing', () => {
   })
 })
 
+describe('while a replay moves', () => {
+  test('the order cannot be sent, and the button says why: by a press, by Enter or from the chart', async () => {
+    const b = ticket()
+    b.session.moving = true
+    b.session.emit()
+    expect(b.submit().disabled).toBe(true)
+    expect(b.submit().textContent).toBe('Wait: the replay is moving')
+    expect(b.submit().title).toBe(MOVING_REFUSAL)
+    b.stopInput().dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' }))
+    await expect(b.t.place()).rejects.toThrow(MOVING_REFUSAL)
+    await flush()
+    expect(b.session.sent).toEqual([])
+    // Writing the next order is not held up.
+    b.type(b.stopInput(), '20')
+    expect(b.stopInput().value).toBe('20')
+    // Stopped: as it was.
+    b.session.moving = false
+    b.session.emit()
+    expect(b.submit().disabled).toBe(false)
+    expect(b.submit().textContent).toStartWith('Buy')
+  })
+
+  test('a Confirm armed before it moved is dropped: it was a Confirm at the old price', async () => {
+    const b = ticket()
+    b.submit().click()
+    expect(b.submit().textContent).toStartWith('Confirm:')
+    b.session.moving = true
+    b.session.emit()
+    b.session.moving = false
+    b.session.emit()
+    expect(b.submit().textContent).not.toStartWith('Confirm:')
+    b.submit().click()
+    await flush()
+    expect(b.session.sent).toEqual([])
+  })
+})
+
 describe('moving to another instrument', () => {
   test('a stop or target stated as a price is cleared: it is a price of the other market', () => {
     setTradePrefs({ protectMode: 'price' })
@@ -201,6 +248,40 @@ describe('moving to another instrument', () => {
     expect(b.stopInput().value).toBe('20')
     b.moveTo('SPX500_USD')
     expect(b.stopInput().value).toBe('')
+  })
+
+  test('a trail, a breakeven or a "Notify at" stated as a price difference is cleared: it is a move of the other market', async () => {
+    setTradePrefs({ trailUnit: 'price', breakevenUnit: 'price', notifyUnit: 'price', oneClick: true })
+    const b = ticket()
+    b.type(b.exitInput('trail'), '0.005')
+    b.type(b.exitInput('breakeven'), '0.003')
+    b.type(b.exitInput('notify'), '0.01')
+    b.moveTo('GBPUSD')
+    expect(b.exitInput('trail').value).toBe('')
+    expect(b.exitInput('breakeven').value).toBe('')
+    expect(b.exitInput('notify').value).toBe('')
+    // Nothing of them is sent either.
+    b.submit().click()
+    await flush()
+    expect(b.session.sent).toHaveLength(1)
+    expect(b.session.sent[0]).toMatchObject({ symbol: 'oanda:GBPUSD', trailingStop: undefined, breakeven: undefined, milestones: undefined })
+  })
+
+  test('a trail, a breakeven or a "Notify at" in pips carries -- unless the new instrument has none', () => {
+    setTradePrefs({ trailUnit: 'pips', breakevenUnit: 'pips', notifyUnit: 'pips' })
+    const b = ticket()
+    b.type(b.exitInput('trail'), '15')
+    b.type(b.exitInput('breakeven'), '10')
+    b.type(b.exitInput('notify'), '20')
+    b.moveTo('GBPUSD')
+    expect(b.exitInput('trail').value).toBe('15')
+    expect(b.exitInput('breakeven').value).toBe('10')
+    expect(b.exitInput('notify').value).toBe('20')
+    // An index has no pips: "15" would be read as 15 points.
+    b.moveTo('SPX500_USD')
+    expect(b.exitInput('trail').value).toBe('')
+    expect(b.exitInput('breakeven').value).toBe('')
+    expect(b.exitInput('notify').value).toBe('')
   })
 
   test('a Confirm armed for the last instrument is not a Confirm of this one', async () => {

@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeEach, describe, expect, test } from 'bun:test'
 import { installWindow } from '../plugins/testing'
 import type { SimAnswer, SimQuote, SimSnapshot } from './api'
+import type { TradingSession } from './session'
 
 // ONE `POST /sim/sessions/{id}/watch` per instrument per session. A pane load used to send
 // four and every trade-box open one more; each persisted and returned the whole session to
@@ -27,7 +28,7 @@ afterAll(() => {
   if (!hadDocument) delete g.document
 })
 
-const { PaperTradingSession } = await import('./session')
+const { PaperTradingSession, movingRefusal } = await import('./session')
 
 const ID = 's1'
 const EURUSD = 'oanda:EURUSD'
@@ -222,5 +223,17 @@ describe('PaperTradingSession.unsaved', () => {
     expect(session.unsaved).toBe(true)
     await session.flatten()
     expect(session.unsaved).toBe(false)
+  })
+})
+
+describe('PaperTradingSession.moving', () => {
+  test('never set: the live market has no advance to wait for, so no action is held up', async () => {
+    await session.load()
+    await session.quote(EURUSD)
+    await session.flatten()
+    // As every trading surface sees it: through the seam.
+    const seam: TradingSession = session
+    expect(seam.moving).toBeUndefined()
+    expect(movingRefusal(seam)).toBeNull()
   })
 })

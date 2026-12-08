@@ -137,6 +137,9 @@ interface CardModel {
   /** The change waiting for confirmation, and the same in words. */
   amendment: Amendment | null
   confirm: ConfirmView | null
+  /** Why no order can be placed, closed or cancelled now -- the replay is moving (session.ts
+   * `movingRefusal`) -- or null. */
+  moving: string | null
 }
 
 const REWARD_RATIOS = [1, 2, 3]
@@ -312,11 +315,11 @@ export class OrderCard {
       this.cancelOrdersButton.hidden = orders.length === 0 || trades.length === 0
       this.cancelOrdersButton.textContent = armedCancel ? 'Confirm cancel' : 'Cancel orders'
       this.cancelOrdersButton.classList.toggle('is-armed', armedCancel)
-      this.cancelOrdersButton.title = `Cancel every pending ${model.symbol} order, keeping the trades`
+      allow(this.cancelOrdersButton, model.moving, `Cancel every pending ${model.symbol} order, keeping the trades`)
       const armed = model.armed === armKey.flatten
       this.flattenButton.textContent = armed ? 'Confirm flatten' : 'Flatten'
       this.flattenButton.classList.toggle('is-armed', armed)
-      this.flattenButton.title = `Close every ${model.symbol} trade and cancel every ${model.symbol} order`
+      allow(this.flattenButton, model.moving, `Close every ${model.symbol} trade and cancel every ${model.symbol} order`)
     }
   }
 
@@ -791,7 +794,7 @@ class DraftRow {
       ? 'Confirm'
       : `Place ${buy ? 'buy' : 'sell'} ${draft.type} ${draft.units !== null ? formatUnitsShort(draft.units) : ''}`.trim()
     this.placeButton.className = `wd-tk-btn is-${draft.side}${armed ? ' is-armed' : ''}`
-    allow(this.placeButton, draft.problem, armed ? 'Press again to send it' : '')
+    allow(this.placeButton, model.moving ?? draft.problem, armed ? 'Press again to send it' : '')
   }
 }
 
@@ -889,7 +892,7 @@ class TradeRow {
     this.target.update(working, model)
     this.exits.update(trade, model)
     this.figures.update(workingRows(trade.units, ctx, f.rewardToRisk, { label: 'Opened', value: formatInstant(trade.openedAt, ctx.info.timezone) }, trade.label))
-    this.actions.update(tradeActionsView(trade, ctx, model.armed))
+    this.actions.update(tradeActionsView(trade, ctx, model.armed, model.moving))
   }
 }
 
@@ -1006,5 +1009,6 @@ class OrderRow {
     const armed = model.armed === armKey.cancel(order.id)
     this.cancel.textContent = armed ? 'Confirm cancel' : 'Cancel order'
     this.cancel.classList.toggle('is-armed', armed)
+    allow(this.cancel, model.moving, '')
   }
 }

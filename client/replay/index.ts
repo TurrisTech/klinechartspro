@@ -416,6 +416,11 @@ export async function mountBarReplay(
     alerts: ctx.alerts ? new ReplayAlerts(() => ctx.alerts?.enabled() ?? [], ctx.alerts.search, ctx.alerts.catalogue, silenced) : undefined,
     silenced,
     warmLanding: (at) => void landings.warm(at),
+    // A cross converts its P&L by another pair's bars (quotes.ts), read on that pair's own schedule.
+    gridFor: async (key) => {
+      const pairSchedule = await replayScheduleFor(chartPro, key)
+      return pairSchedule ? gridOf(pairSchedule) : null
+    },
     barSource: replayBars,
     dataEnd: () => latest,
     save: async (unstamped) => {

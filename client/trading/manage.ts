@@ -10,8 +10,9 @@ import type { TradingSession } from './session'
 // `TradeActions`' buttons may do right now, and the two-step reverse. The confirmation (a second
 // press, unless one-click trading is on) is the caller's; this is what happens after it.
 
-/** What the action row says about `trade` now. */
-export function tradeActionsView(trade: SimTrade, ctx: PricingContext, armed: string | null): TradeActionsView {
+/** What the action row says about `trade` now. `moving` is why no action is open (the replay is
+ * moving: session.ts `movingRefusal`), or null. */
+export function tradeActionsView(trade: SimTrade, ctx: PricingContext, armed: string | null, moving: string | null = null): TradeActionsView {
   const precision = ctx.info.precision
   // Breakeven moves the stop to the entry, which the engine accepts only once the market is past
   // the entry in the trade's favour.
@@ -20,7 +21,8 @@ export function tradeActionsView(trade: SimTrade, ctx: PricingContext, armed: st
   if (trade.stopLoss === trade.entryPrice) breakeven = 'The stop is already at the entry'
   else if (mark === null) breakeven = 'No price yet'
   else if (!protectionValid(trade.side, 'stop', trade.entryPrice, mark)) breakeven = 'Available once the price is past the entry in your favour'
-  const reverse = reverseOrder(trade, ctx.quote, precision)
+  // Only whether there is a price to reverse at: the levels it would carry are the order's business.
+  const reverse = reverseOrder(trade, ctx.quote, precision, [])
   const opposite = trade.side === 'buy' ? 'short' : 'long'
   return {
     id: trade.id,
@@ -28,7 +30,8 @@ export function tradeActionsView(trade: SimTrade, ctx: PricingContext, armed: st
     breakeven,
     breakevenTitle: `Move the stop to the entry, ${formatPrice(trade.entryPrice, precision)}`,
     reverse: reverse === null ? 'No price yet' : null,
-    reverseTitle: `Close it and go ${opposite} ${formatUnits(trade.units)} at market, the stop and target carried across`,
+    moving,
+    reverseTitle: `Close it and go ${opposite} ${formatUnits(trade.units)} at market, with the stop at the risk it was placed with and the target at its distance`,
     fractions: CLOSE_FRACTIONS.map((fraction) => {
       const units = fractionUnits(trade.units, fraction, ctx)
       return {
@@ -89,7 +92,7 @@ export function reverseTrade(session: TradingSession, trade: SimTrade, ctx: Pric
 }
 
 async function reverseNow(session: TradingSession, trade: SimTrade, ctx: PricingContext): Promise<string> {
-  const plan = reverseOrder(trade, ctx.quote, ctx.info.precision)
+  const plan = reverseOrder(trade, ctx.quote, ctx.info.precision, session.snapshot.orders)
   if (!plan) throw new Error('No price yet to reverse at')
   // The trail, the breakeven and the milestones are distances from the entry: they carry across
   // as they are (the milestones start unreached).

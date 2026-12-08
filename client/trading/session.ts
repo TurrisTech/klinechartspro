@@ -44,6 +44,11 @@ export interface TradingSession {
   /** True after the server answered a change with `saved: false`: it is in effect but was not
    * stored, so a server restart now would lose it. Cleared by the next change it stores. */
   readonly unsaved?: boolean
+  /** True while account actions wait: a replay advancing, or playing -- the chart is about to show
+   * another instant, so an order, a close or a cancel is refused until it stops. Each change is
+   * told through `subscribe`, with no events, and every trading surface shows its actions
+   * disabled with `movingRefusal`'s reason. Absent (never set) on a paper session. */
+  readonly moving?: boolean
   /** Subscribe to state changes; returns an unsubscribe. */
   subscribe(listener: SessionListener): () => void
   /** Bring an instrument in (its quote, and -- for paper -- keep its ticks flowing). */
@@ -54,6 +59,15 @@ export interface TradingSession {
   modifyTrade(tradeId: string, patch: TradePatch): Promise<void>
   closeTrade(tradeId: string, units?: number): Promise<void>
   flatten(symbol?: string): Promise<void>
+}
+
+/** Why an account action is not open while the session is `moving`: the one wording every surface
+ * puts on its disabled buttons. */
+export const MOVING_REFUSAL = 'The replay is moving: wait for it to stop, or press Stop or Pause'
+
+/** Why `session` takes no account action now, or null when it does. */
+export function movingRefusal(session: Pick<TradingSession, 'moving'>): string | null {
+  return session.moving ? MOVING_REFUSAL : null
 }
 
 const POLL_WORKING_MS = 2_000

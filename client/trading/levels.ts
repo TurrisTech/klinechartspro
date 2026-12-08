@@ -1,4 +1,5 @@
-import type { SimOrderType, SimQuote, SimSide, SimTrade } from './api'
+import type { SimOrder, SimOrderType, SimQuote, SimSide, SimTrade } from './api'
+import { initialRisk } from './exits'
 import { formatMoney, formatPercent, formatPrice, moveText } from './format'
 import type { InstrumentInfo } from './instrument'
 import {
@@ -266,22 +267,27 @@ export function fractionUnits(units: number, fraction: number, ctx: PricingConte
 }
 
 /** The order that reverses a trade: the other side at market, the same size, and the trade's stop
- * and target carried over at the same distances from the new fill -- each dropped when the engine
- * would refuse it there. Null without a quote. */
+ * and target carried across onto the new fill. The stop goes at the trade's INITIAL risk -- the
+ * distance its stop was placed at (exits.ts `initialRisk`), not where it is now: a stop trailed 50
+ * pips into profit is not a 50-pip risk, and one moved to the entry is not no risk at all. The
+ * target goes at its distance from the entry. Each is carried only while the trade has one, and
+ * dropped when there is no distance to carry or the engine would refuse it there. `orders` are the
+ * session's, where the order that opened the trade is found. Null without a quote. */
 export function reverseOrder(
   trade: SimTrade,
   quote: SimQuote | undefined,
-  precision: number
+  precision: number,
+  orders: readonly SimOrder[]
 ): { side: SimSide; units: number; fill: number; stopLoss?: number; takeProfit?: number } | null {
   const side: SimSide = trade.side === 'buy' ? 'sell' : 'buy'
   const fill = fillingPrice(side, quote)
   if (fill === null || closingPrice(trade.side, quote) === null) return null
-  const mirror = (level: number | null, role: LevelRole): number | undefined => {
-    if (level === null) return undefined
-    const distance = Math.abs(trade.entryPrice - level)
-    if (!(distance > 0)) return undefined
+  const carry = (distance: number | null, role: LevelRole): number | undefined => {
+    if (distance === null || !(distance > 0)) return undefined
     const price = roundTo(lies(side, role) === 'below' ? fill - distance : fill + distance, precision)
     return price > 0 && protectionValid(side, role, price, fill) ? price : undefined
   }
-  return { side, units: trade.units, fill, stopLoss: mirror(trade.stopLoss, 'stop'), takeProfit: mirror(trade.takeProfit, 'target') }
+  const risk = trade.stopLoss === null ? null : initialRisk(trade, orders)
+  const reward = trade.takeProfit === null ? null : Math.abs(trade.entryPrice - trade.takeProfit)
+  return { side, units: trade.units, fill, stopLoss: carry(risk, 'stop'), takeProfit: carry(reward, 'target') }
 }

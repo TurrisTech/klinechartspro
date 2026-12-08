@@ -11,16 +11,10 @@ import { blocked, type FollowBlockers, type FollowNotice, type FollowResolution,
 import { type AdvanceSetting, type ReplayState, serialize } from './persist'
 import { snapshotOf } from './sessions'
 import type { CandleGrid } from '../time/timeframes'
-import { type BaseCheck, nominalMs, validateBase } from '../time/intervals'
+import { type BaseCheck, nominalMs, sortByLength, validateBase } from '../time/intervals'
+import { JoiningRate, joiningPairs, lastClosedBar } from './quotes'
 import { type ObserverStop, ReplayWalker, summaryIntervals, type WalkObserver, type WalkState } from './walk'
 import { tickerOf } from '../instrumentkey'
-
-/** How far back `quoteAt` looks for the last closed base bar, before widening. */
-const QUOTE_PROBE_BARS = 50
-
-/** How many probes `quoteAt` makes at most: within a session the span widens eightfold, and a
- * session with nothing in it hands over to the one before -- a day at a 5s base is four probes. */
-const QUOTE_PROBE_ATTEMPTS = 12
 
 /** Least time between two reports of how far a walk has got, in ms. Four a second is as fast as
  * anyone reads a date; a report at every yield (walk.ts WALK_YIELD_MS) would be twenty. */
@@ -133,6 +127,10 @@ export interface ReplayController {
   runToWatch(): Promise<AdvanceResult | null>
   /** Ask the running advance to stop at its next natural place. No-op when idle. */
   cancel(): void
+  /** Play started (true) or ended (false). The account is `moving` for the whole of a play, the
+   * waits between its steps included, so the trading surfaces stay greyed rather than flickering
+   * twice a second. Optional for a controller without trading. */
+  setPlaying?(on: boolean): void
   /** A cancel has been asked for and the advance has not stopped yet. */
   readonly cancelling: boolean
   /** `listener` runs on every change the controls should show. `'walk'` says only `walkedTo`
@@ -208,6 +206,9 @@ interface ReplaySessionOptions {
   /** The blob for the instrument followed has been written (`follow`): rebuild the wall from it,
    * as a reload would. Nothing of this session is used after it. */
   onFollowed?: (state: ReplayState) => void
+  /** Another instrument's candle schedule -- the pair a cross's P&L is converted by (quotes.ts
+   * `JoiningRate`) -- or null when it has none. Absent: the walked instrument's own. */
+  gridFor?: (symbol: string) => Promise<CandleGrid | null>
 }
 
 export class ReplayTradingSession implements TradingSession, ReplayController {
@@ -219,6 +220,8 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
   advance: AdvanceSetting
   pauseOnFill: boolean
   busy = false
+  /** Play is running (`setPlaying`): moving between its steps too. */
+  private playing = false
   advanceFrom: number | null = null
   walkedTo: number | null = null
   searchedTo: number | null = null
@@ -235,6 +238,9 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
   private baseCache: BarCache
   /** Takes the cursor forward bar by bar, and holds the refinement's finer caches. */
   private readonly walker: ReplayWalker
+  /** For a cross, where the quote converting its P&L into the account currency comes from; null
+   * for an instrument that converts by itself. */
+  private readonly rates: JoiningRate | null
   private rev = 0
   private saveChain: Promise<void> = Promise.resolve()
   private disposed = false
@@ -266,6 +272,19 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
     this.engine = opts.engine
     this.baseCache = new BarCache(opts.barSource, opts.symbol, opts.base, opts.grid, 'all')
     this.baseCache.seek(this.cursor)
+    const day = nominalMs('1D')
+    this.rates =
+      joiningPairs(opts.symbol, opts.engine.currency).length === 0
+        ? null
+        : new JoiningRate({
+            source: opts.barSource,
+            symbol: opts.symbol,
+            currency: opts.engine.currency,
+            // The coarsest it stores, a day at most (the probe looks one session at a time): what a
+            // store holding the pair at all is surest to hold.
+            probeInterval: sortByLength(opts.storedIntervals.filter((code) => nominalMs(code) <= day)).at(-1) ?? opts.base,
+            grid: opts.gridFor ?? (async () => opts.grid)
+          })
     this.walker = new ReplayWalker({
       host: this,
       engine: opts.engine,
@@ -274,7 +293,8 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
       grid: opts.grid,
       storedIntervals: opts.storedIntervals,
       observer: opts.observer,
-      silenced: opts.silenced
+      silenced: opts.silenced,
+      rate: this.rates ? (at, interval) => this.priceRate(at, interval) : undefined
     })
     this.snapshot = this.buildSnapshot()
   }
@@ -367,6 +387,9 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
     // stop placed now would never be walked (whether the walk feeds the engine is decided when it
     // starts), and a run that is then taken back would take the order with it.
     if (this.busy) throw new ReplayRequestError('The replay is moving. Wait for it to stop, or press Stop, then try again')
+    // Nor while it plays: the next step may start at any moment, and every trading surface is
+    // greyed for the whole of the play, so an action that got through would be a matter of luck.
+    if (this.playing) throw new ReplayRequestError('The replay is playing. Pause it, then try again')
     let events: SimEvent[]
     try {
       events = fn()
@@ -466,60 +489,68 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
     return this.readBarAt(at)
   }
 
-  private async readBarAt(at: number): Promise<ReplayBar | null> {
-    // Looked for one session at a time, on the instrument's own schedule: back from `at` (or the
-    // close of the session it falls after, when the market is shut), widening, but never into the
-    // closed window before the session -- a session with no bar closed by then hands over to the
-    // close of the one before. Widened by time alone, the probe walked back through the weekend a
-    // page at a time: a Step from Saturday stops on Sunday's first 5s close, and at a 5s base the
-    // fifth probe read ~12 days of 5s bars to find Friday's last one (prod EURGBP, 63 reads, 12-20 s
-    // before the cursor moved).
-    const first = QUOTE_PROBE_BARS * nominalMs(this.base)
-    let edge = Math.min(at, this.sessionCloseBefore(at))
-    let span = first
-    for (let attempt = 0; attempt < QUOTE_PROBE_ATTEMPTS; attempt++) {
-      const open = this.grid.start('1D', edge - 1)
-      const from = Math.max(edge - span, open)
-      const probe = new BarCache(this.opts.barSource, this.symbol, this.base, this.grid, 'all')
-      probe.seek(from)
-      await probe.ensure(edge)
-      const last = probe
-        .slice(from, edge)
-        .filter((b) => b.end <= at)
-        .at(-1)
-      if (last) return last
-      if (from > open) span *= 8
-      else {
-        edge = this.sessionCloseBefore(open)
-        span = first
-      }
-    }
-    return null
+  private readBarAt(at: number): Promise<ReplayBar | null> {
+    return lastClosedBar(this.opts.barSource, this.symbol, this.base, this.grid, at)
   }
 
-  /** The close of the session in force just before `t` (the 1D candle containing it): `t` or later
-   * while a session runs on through it, the last close before it when the market is shut. */
-  private sessionCloseBefore(t: number): number {
-    return this.grid.end('1D', this.grid.start('1D', t - 1))
-  }
-
-  /** Feed the engine the closing quote at `at`. Primes the ticket before the first step, and
-   * lands a seek (an advance that consumed no bars) on a real price. */
+  /** Feed the engine the closing quote at `at` -- and, for a cross, the rate there. Primes the
+   * ticket before the first step, and lands a seek (an advance that consumed no bars) on a real
+   * price. */
   private async quoteAt(at: number): Promise<boolean> {
     const last = await this.barAt(at)
     if (!last) return false
     const bar = toBidAsk(last, this.symbol)
     this.engine.onQuote({ symbol: this.symbol, time: at, bid: bar.bidClose, ask: bar.askClose })
+    await this.priceRate(at, this.base)
+    return true
+  }
+
+  /** For a cross, put the joining pair's quote as of `at` into the engine (quotes.ts): its last
+   * `interval` bar closed by then. Never an older one over a newer, and never a failure: a pair
+   * the store does not hold, or a read that fails, leaves the rate as it was -- absent, for a
+   * session that never had one -- and the P&L unconverted, as the trading surfaces then say. True
+   * when the quote changed. */
+  private async priceRate(at: number, interval: string): Promise<boolean> {
+    const quote = await this.rates?.quoteAt(at, interval)
+    if (!quote) return false
+    const held = this.engine.quotes.get(quote.symbol)
+    if (held && (held.time > quote.time || (held.time === quote.time && held.bid === quote.bid && held.ask === quote.ask))) return false
+    this.engine.quotes.set(quote.symbol, quote)
     return true
   }
 
   /** Before the first step the engine has no quote: take the base bar closing at the cursor
-   * (the last one the cursor has passed) so the ticket prices at once. */
+   * (the last one the cursor has passed) so the ticket prices at once. A cross's rate is put there
+   * too, every time a replay is opened -- a blob saved before the rate was kept has none, and one
+   * left by an instrument walked earlier may be far behind the cursor. */
   async primeQuote(): Promise<void> {
-    if (this.engine.quotes.has(this.symbol)) return
-    if (!(await this.quoteAt(this.cursor))) return
+    const changed = this.engine.quotes.has(this.symbol) ? await this.priceRate(this.cursor, this.base) : await this.quoteAt(this.cursor)
+    if (!changed) return
     this.snapshot = this.buildSnapshot()
     for (const listener of [...this.listeners]) listener(this.snapshot, [])
+  }
+
+  /** Account actions wait (`TradingSession.moving`): an advance is running, or Play is. */
+  get moving(): boolean {
+    return this.busy || this.playing
+  }
+
+  setPlaying(on: boolean): void {
+    if (this.playing === on || this.disposed) return
+    this.playing = on
+    // An advance running is moving either way: its own end says so.
+    if (!this.busy) this.movingChanged()
+  }
+
+  /** `moving` changed: every surface is told, with the snapshot as it is and no events. */
+  private movingChanged(): void {
+    for (const listener of [...this.listeners]) {
+      try {
+        listener(this.snapshot, [])
+      } catch (err) {
+        console.error('[replay] session listener failed', err)
+      }
+    }
   }
 
   // -- ReplayController ----------------------------------------------------------------------
@@ -644,9 +675,13 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
     if (this.busy || this.disposed || this.following) return null
     this.busy = true
     this.cancelRequested = false
+    // A rate read that failed in the last advance is tried again in this one.
+    this.rates?.retry()
     const from = this.cursor
     this.advanceFrom = from
     this.controlsChanged()
+    // The trading surfaces grey their actions now (a play has them greyed already).
+    if (!this.playing) this.movingChanged()
     try {
       const target = targetOf(from, request, this.grid)
       const end = Math.min(target, this.opts.dataEnd())
@@ -767,6 +802,10 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
       // the Notification Center. Against `target` or `end` it is the more useful answer.
       else if (!(this.cursor === stopAt && reason === 'alert')) reason = 'watch'
       if (reason !== 'watch') observed = []
+      // A cross's rate where the advance landed: what its equity is worked out at, and what a trade
+      // closed by hand before the next advance is booked at. The walk last set it at the open of the
+      // last bar it handed over.
+      if (this.cursor !== from) await this.priceRate(this.cursor, this.base)
       const result: AdvanceResult = {
         from,
         to: this.cursor,
@@ -807,6 +846,7 @@ export class ReplayTradingSession implements TradingSession, ReplayController {
       this.walkedTo = null
       this.searchedTo = null
       this.controlsChanged()
+      if (!this.playing) this.movingChanged()
       // Look for the next alert from where this landed, while the chart loads and the user
       // reads it: the next Next alert then usually finds its answer waiting (alerts.ts).
       this.warmAlerts()

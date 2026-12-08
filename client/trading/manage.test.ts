@@ -43,6 +43,8 @@ function session() {
     return new Promise((resolve, reject) => answers.push((err) => (err ? reject(err) : resolve())))
   }
   const s = {
+    // Where a reverse finds the order that opened the trade (its initial risk): none here.
+    snapshot: { orders: [] },
     closeTrade: (id: string, units?: number) => pending(`close ${id}${units === undefined ? '' : ` ${units}`}`),
     placeOrder: (order: OrderRequest) => pending(`${order.side} ${order.units}`)
   } as unknown as TradingSession

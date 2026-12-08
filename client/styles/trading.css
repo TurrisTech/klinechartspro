@@ -800,6 +800,12 @@
   font-variant-numeric: tabular-nums;
 }
 
+/* The popup's word on what an action did: "Reversed: short 10K". */
+.wd-pos-notice {
+  font-size: 11px;
+  opacity: 0.8;
+}
+
 .wd-pos-window .wd-tk-figs {
   padding-top: 0;
   border-top: 0;
@@ -1278,6 +1284,14 @@
 
 .wd-oc-tag-btn.is-remove {
   font-size: 13px;
+}
+
+/* A trade's close or an order's cancel while a replay moves (onchart.ts): there, but not now. */
+.wd-oc .wd-oc-tag-btn.is-remove:disabled {
+  background: transparent;
+  color: var(--muted-foreground);
+  opacity: 0.4;
+  cursor: not-allowed;
 }
 
 .wd-oc-tag-btn.is-armed {
