@@ -1,9 +1,16 @@
 import { describe, expect, test } from 'bun:test'
 import { readFileSync } from 'node:fs'
+import { installWindow } from '../plugins/testing'
 import type { PluginFacilities } from '../plugins/types'
-import { nearSource, totalsSource } from './api'
-import { tilesUpTo } from '../tiles/manifest'
-import { LAYOUT_VERSION, type BookTileManifest } from './tiles'
+import type { BookTileManifest } from './tiles'
+
+// client/config.ts reads `window` at module load, and these modules reach it. A window is
+// installed before the dynamic imports (a static import would be hoisted above it), so this file
+// does not depend on another file having left one behind.
+installWindow()
+const { nearSource, totalsSource } = await import('./api')
+const { tilesUpTo } = await import('../tiles/manifest')
+const { LAYOUT_VERSION } = await import('./tiles')
 
 // Two halves. The coverage arithmetic is pure and always runs -- it is where both of the
 // bar tiles' off-by-ones lived (chart-tiles.md, trap 2) and neither is visible to a check
