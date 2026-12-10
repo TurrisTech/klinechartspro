@@ -42,12 +42,32 @@ export function dayGeometryOf(hours: MarketHours | null | undefined): DayGeometr
  * The two coincide for forex and crypto, and differ everywhere else this store has: a US
  * equity's grid is anchored at 09:00 while its sessions open at 09:30, with no `trading` block
  * at all (the half hour is in the sessions, which the geometry floors away); the lira crosses
- * trade 09:00-18:00 Istanbul on New York's FX grid, and the metals stop for an hour at 17:00.
+ * trade 02:00-11:00 New York on New York's FX grid since 2025-08-11 and traded the whole grid
+ * before (`before`, wmarkettypes' `trading_before`), and the metals stop for an hour at 17:00.
  * Null for a schedule with no sessions, or one naming a day this port cannot read -- a filter
  * built on a guess drops real rows. */
 export function tradingWeekOf(hours: MarketHours | null | undefined): TradingWeek | null {
   if (!hours) return null
-  const week = hours.trading ?? hours
+  const current = plainWeek(hours.trading ?? hours)
+  if (!current) return null
+  const history = hours.tradingBefore ?? []
+  if (history.length === 0) return current
+  // wmarkettypes' `trading_before`: each era in force before its `until`, a null week meaning the
+  // grid. Every era must read, in order, on an explicit offset -- a filter built on a guess (or on
+  // the browser's own clock) drops real rows.
+  const before: NonNullable<TradingWeek['before']> = []
+  for (const era of history) {
+    const until = /(Z|[+-]\d\d:\d\d)$/.test(era.until) ? Date.parse(era.until) : Number.NaN
+    const week = plainWeek(era.trading ?? hours)
+    if (!Number.isFinite(until) || !week) return null
+    if (before.length > 0 && until <= before[before.length - 1].until) return null
+    before.push({ until, ...week })
+  }
+  return { ...current, before }
+}
+
+/** One plain week -- `timezone` and `sessions`, nothing nested -- or null if this port cannot read it. */
+function plainWeek(week: MarketHours): TradingWeek | null {
   const sessions = week.sessions ?? []
   if (!week.timezone || sessions.length === 0) return null
   if (sessions.some((s) => !DAYS.includes(s.openDay) || !DAYS.includes(s.closeDay))) return null

@@ -62,4 +62,39 @@ describe('tradingWeekOf', () => {
     expect(tradingWeekOf({ timezone: 'UTC', sessions: [session('monday', '00:00', 'mon', '00:00')] })).toBeNull()
     expect(tradingWeekOf({ timezone: 'America/New_York', sessions: fxGrid, trading: { timezone: 'UTC', sessions: [] } })).toBeNull()
   })
+
+  // wmarkettypes' `trading_before`: the lira crosses traded their whole grid until the week of
+  // 2025-08-11 and a New York session since (wmarketdata migration 0016).
+  const newYork = { timezone: 'America/New_York', sessions: ['mon', 'tue', 'wed', 'thu', 'fri'].map((d) => session(d, '02:00', d, '11:00')) }
+  const until = Date.UTC(2025, 7, 10, 21)
+
+  test('a dated week carries its history, a null era resolved to the grid', () => {
+    const hours = { timezone: 'America/New_York', sessions: fxGrid, trading: newYork, tradingBefore: [{ until: '2025-08-10T21:00:00Z', trading: null }] }
+    expect(tradingWeekOf(hours)).toEqual({ ...newYork, before: [{ until, timezone: 'America/New_York', sessions: fxGrid }] })
+    // The grid has no history: the geometry is the FX week's on both sides.
+    expect(dayGeometryOf(hours)).toEqual({ openOffset: -7, closeOffset: 17, everyDayTrades: false })
+  })
+
+  test("an era's own week is kept, and a week that stopped narrowing is the grid now", () => {
+    const istanbul = { timezone: 'Europe/Istanbul', sessions: [session('mon', '09:00', 'mon', '18:00')] }
+    const ended = { timezone: 'America/New_York', sessions: fxGrid, trading: null, tradingBefore: [{ until: '2025-08-10T17:00:00-04:00', trading: istanbul }] }
+    expect(tradingWeekOf(ended)).toEqual({ timezone: 'America/New_York', sessions: fxGrid, before: [{ until, ...istanbul }] })
+  })
+
+  test('an empty or null history is no history', () => {
+    for (const tradingBefore of [null, []]) {
+      expect(tradingWeekOf({ timezone: 'America/New_York', sessions: fxGrid, trading: newYork, tradingBefore })).toEqual(newYork)
+    }
+  })
+
+  test('a history this port cannot read is no trading week -- never a guess', () => {
+    const base = { timezone: 'America/New_York', sessions: fxGrid, trading: newYork }
+    expect(tradingWeekOf({ ...base, tradingBefore: [{ until: 'not a date', trading: null }] })).toBeNull()
+    // A naive instant would be read on whatever clock the browser keeps.
+    expect(tradingWeekOf({ ...base, tradingBefore: [{ until: '2025-08-10T21:00:00', trading: null }] })).toBeNull()
+    expect(tradingWeekOf({ ...base, tradingBefore: [{ until: '2025-08-10T21:00:00Z', trading: { timezone: 'UTC', sessions: [] } }] })).toBeNull()
+    // Out of order, an era would cover a negative span.
+    const late = { until: '2026-01-04T22:00:00Z', trading: null }
+    expect(tradingWeekOf({ ...base, tradingBefore: [late, { until: '2025-08-10T21:00:00Z', trading: null }] })).toBeNull()
+  })
 })

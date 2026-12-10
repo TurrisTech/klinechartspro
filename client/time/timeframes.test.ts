@@ -83,7 +83,8 @@ describe('the trading week matches wmarkettypes (fixtures/trading.json)', () => 
   // `MarketHours.is_open`, the FILTERING rule every server-side fold applies, swept every 15
   // minutes over three DST changes on prod's own schedules: SPY (09:30-16:00 sessions under a
   // 09:00 grid, no `trading` block), XAUUSD (the FX grid, trading with a daily 17:00-18:00 break),
-  // USDTRY (the FX grid, trading 09:00-18:00 Istanbul), EURUSD and BTCUSD (trading = grid).
+  // USDTRY (the FX grid, trading 09:00-18:00 Istanbul), EURUSD and BTCUSD (trading = grid), and
+  // USDTRY dated (the grid until 2025-08-10T21:00:00Z, New York 02:00-11:00 since).
   for (const { symbol, marketHours, sweeps } of trading.schedules) {
     test(symbol, () => {
       const week = tradingWeekOf(marketHours as MarketHours)
@@ -96,6 +97,17 @@ describe('the trading week matches wmarkettypes (fixtures/trading.json)', () => 
       }
     })
   }
+
+  test("a dated week's boundary instant belongs to the later week", () => {
+    const fx = [{ openDay: 'sun', openTime: '17:00', closeDay: 'fri', closeTime: '17:00' }]
+    const tues = (open: string, close: string) => [{ openDay: 'tue', openTime: open, closeDay: 'tue', closeTime: close }]
+    const until = Date.UTC(2025, 7, 12, 12) // a Tuesday, 08:00 New York
+    const trades = tradingFilter({ timezone: TZ, sessions: tues('02:00', '11:00'), before: [{ until, timezone: TZ, sessions: fx }] })
+    expect(trades(until - 1)).toBe(true) // the grid, still
+    expect(trades(until)).toBe(true) // the session
+    const closing = tradingFilter({ timezone: TZ, sessions: tues('09:00', '10:00'), before: [{ until, timezone: TZ, sessions: fx }] })
+    expect([closing(until - 1), closing(until)]).toEqual([true, false])
+  })
 
   test("the grid's isTrading is the trading week, and the boundary rule where none is known", () => {
     const day = { openOffset: 9, closeOffset: 16, everyDayTrades: false }

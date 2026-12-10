@@ -590,6 +590,13 @@ export function scheduleIsMarketOpen(ms: number, tz: string, day: DayGeometry): 
 export interface TradingWeek {
   timezone: string
   sessions: ReadonlyArray<{ openDay: string; openTime: string; closeDay: string; closeTime: string }>
+  /** Earlier weeks, oldest first, each in force before its `until` (epoch ms, exclusive);
+   * `timezone`/`sessions` above are in force from the last `until` on (`MarketHours.trading_before`). */
+  before?: ReadonlyArray<{
+    until: number
+    timezone: string
+    sessions: ReadonlyArray<{ openDay: string; openTime: string; closeDay: string; closeTime: string }>
+  }>
 }
 
 const WEEK_DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun']
@@ -609,10 +616,23 @@ function weekPosition(dayName: string, time: string): number {
  *
  * Not `scheduleIsMarketOpen`, which is the BOUNDARY rule (may a candle open here), and the two are
  * different questions wherever the trading week is not the grid: a US equity is boundary-open
- * from 09:00 and trades from 09:30; a lira cross keeps Istanbul's day on New York's FX grid. The
- * spans are read once, so the returned test costs one wall-clock conversion per row.
+ * from 09:00 and trades from 09:30; a lira cross trades 02:00-11:00 on New York's FX grid. A week
+ * with a history (`before`) tests each row on the week in force at its instant. The spans are read
+ * once, so the returned test costs one wall-clock conversion per row.
  */
 export function tradingFilter(week: TradingWeek): (ms: number) => boolean {
+  const history = week.before ?? []
+  if (history.length === 0) return weekFilter(week)
+  // A row counts by the week in force at its own instant: an era's `until` is exclusive to it.
+  const eras = history.map((era) => ({ until: era.until, trades: weekFilter(era) }))
+  const current = weekFilter(week)
+  return (ms) => {
+    for (const era of eras) if (ms < era.until) return era.trades(ms)
+    return current(ms)
+  }
+}
+
+function weekFilter(week: Omit<TradingWeek, 'before'>): (ms: number) => boolean {
   const spans = week.sessions.map((session) => {
     const open = weekPosition(session.openDay, session.openTime)
     const span = (((weekPosition(session.closeDay, session.closeTime) - open) % WEEK) + WEEK) % WEEK

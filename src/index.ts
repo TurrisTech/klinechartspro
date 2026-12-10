@@ -51,6 +51,7 @@ export type {
   DayGeometry,
   TradingSession,
   TradingWeek,
+  TradingWeekEra,
   SyncOptions
 } from './types'
 export type { LayoutPreset } from './config/layouts'
