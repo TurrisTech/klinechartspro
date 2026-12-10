@@ -1,6 +1,11 @@
 # The client's checks on every push and pull request: lint, the type check and library build, the
-# test suite, and the dashboard client bundle. Nothing here needs a secret: the tests that want a
-# live server, tiles or a database skip themselves when their variables are unset (27 of them).
+# dashboard client bundle, and the test suite. Nothing here needs a secret: the tests that want a
+# live server, tiles or a database skip themselves when their variables are unset.
+#
+# The suite runs --isolate: each test file gets a fresh global and module registry. Without it,
+# a fake `window` one file installs can leak into the next, and since klinecharts and config.ts
+# read `window` once, at import, whether a file passes depends on the order the files run in,
+# which is the filesystem's. This runner's order failed 57 tests that pass on the workstation.
 #
 # Only this repo. The servers' suites (wdashboard-server, wdashboard-server-rs) need the dev
 # databases and are still run by hand; covering them is a separate decision (a runner inside the
@@ -36,5 +41,6 @@ jobs:
       - run: bun run lint
       # svelte-check, then the library's ESM/CommonJS/CSS bundles and its .d.ts files.
       - run: bun run build
-      - run: bun test client src
+      # Before the tests: client/tiles/bundle.test.ts checks the emitted bundle and skips without one.
       - run: bun run build:client
+      - run: bun test --isolate client src

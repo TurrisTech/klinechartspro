@@ -1,8 +1,15 @@
 import { describe, expect, test } from 'bun:test'
 
+import { installWindow } from '../plugins/testing'
 import type { Candle } from './calendar'
-import { atr, heathLevels, isLive, LOOKBACK, originOf, runStart, zoneOf, type HeathLevelSettings } from './heathlevels'
-import { emptyText, levelLabel, settingsOf, zoneSettingsOf, DEFAULT_PARAMS } from './heathtemplate'
+import type { HeathLevelSettings } from './heathlevels'
+
+// klinecharts sniffs `window.navigator` at import, and the template reaches it. A window is
+// installed before the dynamic imports (a static import would be hoisted above it), so this file
+// does not depend on another file having left one behind.
+installWindow()
+const { atr, heathLevels, isLive, LOOKBACK, originOf, runStart, zoneOf } = await import('./heathlevels')
+const { emptyText, levelLabel, settingsOf, zoneSettingsOf, DEFAULT_PARAMS } = await import('./heathtemplate')
 
 const bar = (open: number, high: number, low: number, close: number): Candle => ({
   timestamp: 0,
