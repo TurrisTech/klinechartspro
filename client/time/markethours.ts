@@ -20,12 +20,23 @@ export interface MarketSession {
 // override against the vendor's default.
 //
 // `trading`, when present, is when the instrument actually TRADES where that is not its grid
-// (wmarkettypes `MarketHours.trading`): the lira crosses keep Istanbul hours on New York's FX
-// grid, the metals stop for an hour at 17:00. The top level stays the grid every candle
+// (wmarkettypes `MarketHours.trading`): the lira crosses trade 02:00-11:00 New York on New York's
+// FX grid, the metals stop for an hour at 17:00. The top level stays the grid every candle
 // boundary is read from (`dayGeometryOf`); rows are filtered on `trading ?? the top level`
 // (`tradingWeekOf`). Exactly one level deep; null or absent where the two coincide.
+//
+// `tradingBefore`, when present, is that week's history (wmarkettypes `trading_before`): earlier
+// weeks, oldest first, each in force before its `until`; a null `trading` there means the grid
+// was the trading week. The grid itself has no history.
 export interface MarketHours {
   timezone: string
   sessions: MarketSession[]
+  trading?: MarketHours | null
+  tradingBefore?: TradingEra[] | null
+}
+
+// One earlier trading week: in force before `until`, a UTC instant ('2025-08-10T21:00:00Z').
+export interface TradingEra {
+  until: string
   trading?: MarketHours | null
 }

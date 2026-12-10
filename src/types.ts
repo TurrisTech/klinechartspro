@@ -74,6 +74,17 @@ export interface TradingSession {
 export interface TradingWeek {
   timezone: string
   sessions: TradingSession[]
+  // The week's history when it has changed (wmarkettypes `MarketHours.trading_before`): earlier
+  // weeks, oldest first, each in force before its `until` (epoch ms, exclusive). The week above is
+  // in force from the last `until` on. Absent for a week that has always held. The lira crosses
+  // traded their whole grid until 2025-08-10T21:00Z and a New York session since.
+  before?: TradingWeekEra[]
+}
+
+export interface TradingWeekEra {
+  until: number
+  timezone: string
+  sessions: TradingSession[]
 }
 
 export interface Period {
