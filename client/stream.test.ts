@@ -310,8 +310,10 @@ describe('a refused subscription', () => {
   })
 })
 
-// The server caps a connection's BAR keys at maxSubscriptionsPerConnection (32) and nothing
-// else; an indicator series is not charged against it on either server.
+// Each kind of subscription has its own cap: BAR keys maxSubscriptionsPerConnection (32),
+// indicator series maxIndicatorSubscriptionsPerConnection (256) and live plugin subscriptions
+// maxPluginSubscriptionsPerConnection (64). This file never loads /capabilities, so these are
+// the fallback's numbers, which are the servers' own.
 describe('the subscription cap', () => {
   const frames = (kind: 'bars' | 'indicator') =>
     sockets[0].sent.filter((f) => f.action === 'subscribe' && (kind === 'indicator') === 'indicator' in f)
@@ -332,6 +334,64 @@ describe('the subscription cap', () => {
       expect(frames('bars')).toHaveLength(12)
       expect(frames('indicator')).toHaveLength(24)
       expect(errors).not.toHaveBeenCalled()
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
+  test('refuses the indicator series past the indicator cap, on that indicator', () => {
+    const errors = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const client = new StreamClient()
+      for (let n = 1; n <= 256; n += 1) {
+        client.subscribeIndicator('oanda', 'EURUSD', '1m', { name: 'sma', params: { window: n } } as never, `sma${n}`, { onPoint: () => {} })
+      }
+      const statuses: [string, string | null][] = []
+      client.subscribeIndicator('oanda', 'EURUSD', '1m', { name: 'sma', params: { window: 257 } } as never, 'sma257', {
+        onPoint: () => {},
+        onStatus: (phase, error) => void statuses.push([phase, error])
+      })
+      // A series already held is a listener more, not a subscription more.
+      client.subscribeIndicator('oanda', 'EURUSD', '1m', { name: 'sma', params: { window: 1 } } as never, 'sma1', { onPoint: () => {} })
+      sockets[0].open()
+      expect(frames('indicator')).toHaveLength(256)
+      expect(statuses).toEqual([['error', 'too_large: This connection already holds the maximum of 256 indicator subscriptions']])
+      expect(errors).toHaveBeenCalledTimes(1)
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
+  test('at the indicator cap, a lingering series is unsubscribed first to make room', () => {
+    const errors = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const client = new StreamClient()
+      const listener = { onPoint: () => {} }
+      for (let n = 1; n <= 256; n += 1) {
+        client.subscribeIndicator('oanda', 'EURUSD', '1m', { name: 'sma', params: { window: n } } as never, `sma${n}`, listener)
+      }
+      sockets[0].open()
+      client.unsubscribeIndicator('sma7', listener)
+      client.subscribeIndicator('oanda', 'EURUSD', '1m', { name: 'sma', params: { window: 300 } } as never, 'sma300', listener)
+      const tail = sockets[0].sent.slice(-2)
+      expect(tail.map((f) => [f.action, (f.indicator as { params: { window: number } }).params.window])).toEqual([
+        ['unsubscribe', 7],
+        ['subscribe', 300]
+      ])
+      expect(errors).not.toHaveBeenCalled()
+    } finally {
+      errors.mockRestore()
+    }
+  })
+
+  test('holds live plugin subscriptions to the plugin cap', () => {
+    const errors = spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const client = new StreamClient()
+      for (let n = 1; n <= 65; n += 1) client.subscribePlugin('arev', null, 'oanda', `S${n}`, '1h', { onPoint: () => {} })
+      sockets[0].open()
+      expect(sockets[0].sent.filter((f) => f.action === 'subscribe' && 'plugin' in f)).toHaveLength(64)
+      expect(errors).toHaveBeenCalledTimes(1)
     } finally {
       errors.mockRestore()
     }

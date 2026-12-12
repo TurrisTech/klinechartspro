@@ -60,7 +60,13 @@ export interface CapabilityLimits {
   maxBarsPerRequest: number
   maxBatchRequests: number
   maxBackfillBarCount: number
+  // Distinct BAR keys one connection may hold.
   maxSubscriptionsPerConnection: number
+  // Distinct indicator series and live plugin subscriptions one connection may hold. Stated
+  // by servers from 0.67.0; read them through `indicatorSubscriptionLimit` and
+  // `pluginSubscriptionLimit`, which know what an older server's silence means.
+  maxIndicatorSubscriptionsPerConnection?: number
+  maxPluginSubscriptionsPerConnection?: number
 }
 
 export interface LevelsCoverage {
@@ -122,6 +128,22 @@ export function advertisedBaseIntervals(vendor: string): string[] | null {
   return advertised && advertised.length > 0 ? advertised : null
 }
 
+/** The live plugin subscriptions a server before 0.67.0 holds a connection to without saying
+ * so (its `framerelay.MAX_LIVE_SUBSCRIPTIONS`). */
+const UNSTATED_PLUGIN_SUBSCRIPTION_LIMIT = 64
+
+/** How many distinct indicator series the server lets one connection hold. Unbounded from a
+ * server before 0.67.0: it states no number because it enforces none, and a client-only limit
+ * there refuses a wall's last indicators for nothing. */
+export function indicatorSubscriptionLimit(limits: CapabilityLimits = capabilities().limits): number {
+  return limits.maxIndicatorSubscriptionsPerConnection ?? Number.POSITIVE_INFINITY
+}
+
+/** How many live plugin subscriptions the server lets one connection hold. */
+export function pluginSubscriptionLimit(limits: CapabilityLimits = capabilities().limits): number {
+  return limits.maxPluginSubscriptionsPerConnection ?? UNSTATED_PLUGIN_SUBSCRIPTION_LIMIT
+}
+
 // Used when /capabilities is unreachable. Deliberately the conservative reading of the
 // contract rather than a guess at a richer server: the documented defaults, and the
 // interval set the OHLCV app assigns colors to. A client that renders a degraded-but-
@@ -154,7 +176,9 @@ const FALLBACK: Capabilities = {
     maxBarsPerRequest: 5000,
     maxBatchRequests: 12,
     maxBackfillBarCount: 500,
-    maxSubscriptionsPerConnection: 32
+    maxSubscriptionsPerConnection: 32,
+    maxIndicatorSubscriptionsPerConnection: 256,
+    maxPluginSubscriptionsPerConnection: 64
   },
   levels: [],
   plugins: [],
