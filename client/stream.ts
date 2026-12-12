@@ -1,5 +1,5 @@
 import { getToken, sessionRejected } from './authtoken'
-import { capabilities } from './capabilities'
+import { capabilities, indicatorSubscriptionLimit, pluginSubscriptionLimit } from './capabilities'
 import { STREAM_URL } from './config'
 import type { NotificationWire, OHLCVBar, StreamClientMessage, StreamError, StreamServerMessage, IndicatorPoint, SeriesDoc } from './ohlcv'
 
@@ -64,9 +64,6 @@ export interface PluginPointListener {
   onPoint(point: { date: number }): void
   onSubscribed?(): void
 }
-
-/** The server's cap on live plugin subscriptions per connection (framerelay.MAX_LIVE_SUBSCRIPTIONS). */
-const MAX_PLUGIN_SUBSCRIPTIONS = 64
 
 function pluginSubscriptionKey(
   plugin: string,
@@ -341,11 +338,20 @@ export class StreamClient {
       }
       return
     }
-    // Not charged against `maxSubscriptionsPerConnection`: that is the server's cap on BAR keys
-    // (livestream.py, the Rust subscribe.rs `claim`), and an indicator series has no cap there.
-    // Counting the two together refused a wall's last indicators with only a console line --
-    // 12 panes of two indicators got 20 of 24. A refusal the server does send still reaches the
-    // listener as an error status.
+    // Held to the server's own INDICATOR cap (`maxIndicatorSubscriptionsPerConnection`, 256),
+    // never to the bar cap: counting the two together refused a wall's last indicators with
+    // only a console line -- 12 panes of two indicators got 20 of 24. The refusal goes to the
+    // listener as an error status, the same one a refusal from the server becomes, so it is
+    // drawn on the indicator it costs. A lingering series is still held on the server, so at
+    // the cap its deferred unsubscribe goes first.
+    const max = indicatorSubscriptionLimit()
+    if (this.indicatorSubscriptions.size >= max) this.evictLingeringIndicators()
+    if (this.indicatorSubscriptions.size >= max) {
+      const text = `This connection already holds the maximum of ${max} indicator subscriptions`
+      console.error(`[stream] refusing indicator ${seriesKey} — ${text}`)
+      listener.onStatus?.('error', `too_large: ${text}`)
+      return
+    }
     this.indicatorSubscriptions.set(seriesKey, { vendor, symbol, interval, series, listeners: new Set([listener]) })
     this.send(this.indicatorSubscribeFrame(vendor, symbol, interval, series))
     this.connect()
@@ -358,11 +364,7 @@ export class StreamClient {
     if (sub.listeners.size > 0) return
     const existing = this.indicatorLingering.get(seriesKey)
     if (existing) clearTimeout(existing)
-    const timer = setTimeout(() => {
-      this.indicatorLingering.delete(seriesKey)
-      this.indicatorSubscriptions.delete(seriesKey)
-      this.send({ action: 'unsubscribe', vendor: sub.vendor, symbol: sub.symbol, interval: sub.interval, indicator: sub.series })
-    }, UNSUBSCRIBE_LINGER_MS)
+    const timer = setTimeout(() => this.releaseIndicator(seriesKey), UNSUBSCRIBE_LINGER_MS)
     this.indicatorLingering.set(seriesKey, timer)
   }
 
@@ -385,8 +387,10 @@ export class StreamClient {
       }
       return
     }
-    if (this.pluginSubscriptions.size >= MAX_PLUGIN_SUBSCRIPTIONS) {
-      console.error(`[stream] refusing live ${key} — at the server's limit of ${MAX_PLUGIN_SUBSCRIPTIONS} live plugin subscriptions`)
+    const max = pluginSubscriptionLimit()
+    if (this.pluginSubscriptions.size >= max) this.evictLingeringPlugins()
+    if (this.pluginSubscriptions.size >= max) {
+      console.error(`[stream] refusing live ${key} — at the server's limit of ${max} live plugin subscriptions`)
       return
     }
     this.pluginSubscriptions.set(key, { plugin, variant, vendor, symbol, interval, listeners: new Set([listener]) })
@@ -409,13 +413,42 @@ export class StreamClient {
     if (sub.listeners.size > 0) return
     const existing = this.pluginLingering.get(key)
     if (existing) clearTimeout(existing)
-    const timer = setTimeout(() => {
-      this.pluginLingering.delete(key)
-      this.pluginSubscriptions.delete(key)
-      this.setRefusal(`plugin|${key}`, null)
-      this.send(this.pluginFrame('unsubscribe', sub))
-    }, UNSUBSCRIBE_LINGER_MS)
+    const timer = setTimeout(() => this.releasePlugin(key), UNSUBSCRIBE_LINGER_MS)
     this.pluginLingering.set(key, timer)
+  }
+
+  /** Ends a lingering indicator series: forgets it and sends its deferred `unsubscribe`. */
+  private releaseIndicator(seriesKey: string): void {
+    const timer = this.indicatorLingering.get(seriesKey)
+    if (timer) clearTimeout(timer)
+    this.indicatorLingering.delete(seriesKey)
+    const sub = this.indicatorSubscriptions.get(seriesKey)
+    this.indicatorSubscriptions.delete(seriesKey)
+    if (sub) {
+      this.send({ action: 'unsubscribe', vendor: sub.vendor, symbol: sub.symbol, interval: sub.interval, indicator: sub.series })
+    }
+  }
+
+  /** Ends a lingering live plugin subscription the same way. */
+  private releasePlugin(key: string): void {
+    const timer = this.pluginLingering.get(key)
+    if (timer) clearTimeout(timer)
+    this.pluginLingering.delete(key)
+    const sub = this.pluginSubscriptions.get(key)
+    this.pluginSubscriptions.delete(key)
+    this.setRefusal(`plugin|${key}`, null)
+    if (sub) this.send(this.pluginFrame('unsubscribe', sub))
+  }
+
+  // At a cap, a lingering subscription is spent capacity the server still counts: send its
+  // deferred unsubscribe now so a genuinely new one fits. Only at the cap, unlike the bar
+  // path's, so a pane that retargets and comes back still revives its series for free.
+  private evictLingeringIndicators(): void {
+    for (const seriesKey of [...this.indicatorLingering.keys()]) this.releaseIndicator(seriesKey)
+  }
+
+  private evictLingeringPlugins(): void {
+    for (const key of [...this.pluginLingering.keys()]) this.releasePlugin(key)
   }
 
   private pluginFrame(
